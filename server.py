@@ -3,7 +3,8 @@ from pathlib import Path
 import os, time, uuid, json, sqlite3, secrets, hashlib, random
 from contextlib import contextmanager, closing
 from catalog import mb, recording
-from yandex_music import collection_artists
+from yandex_music import artist_page_name, collection_artists, public_page
+from urllib.parse import urlencode
 import networkx as nx
 from fastapi import FastAPI, HTTPException, Header, Query
 from fastapi.staticfiles import StaticFiles
@@ -28,6 +29,32 @@ def recording_links(recording_id: uuid.UUID):
     data = mb(f'recording/{recording_id}', {'inc': 'url-rels'})
     return {'urls': [item['url']['resource'] for item in data.get('relations', [])
                      if item.get('url', {}).get('resource')]}
+
+
+@app.get('/api/yandex/artists/{artist_id}/tracks')
+def yandex_tracks(artist_id: str, offset: int = Query(0, ge=0)):
+    if not artist_id.isascii() or not artist_id.isdigit() or len(artist_id) > 20:
+        raise HTTPException(422, 'Некорректный идентификатор артиста.')
+    page = public_page(f'https://music.yandex.ru/artist/{artist_id}')
+    name = artist_page_name(page, artist_id)
+    if not page.tracks:
+        raise HTTPException(422, 'Яндекс Музыка не показала треки в открытой странице. Треки можно добавить вручную по ссылке.')
+    key = 'yandex-' + artist_id
+    items = list(page.tracks.items())
+    return {'total': len(items), 'tracks': [
+        {'id': 'yandex-track-' + track_id, 'title': title, 'artist': name,
+         'artistIds': [key], 'sourceArtists': [key], 'category': 'other', 'date': '',
+         'source': 'Яндекс Музыка', 'url': f'https://music.yandex.ru/album/{album}/track/{track_id}'}
+        for track_id, (album, title) in items[offset:offset + 100]
+    ]}
+
+
+@app.get('/api/yandex/search')
+def yandex_search(q: str = Query(min_length=1, max_length=150)):
+    page = public_page('https://music.yandex.ru/search?' + urlencode({'text': q, 'type': 'artists'}))
+    results = [{'id': 'yandex-' + artist_id, 'name': name, 'source': 'Яндекс Музыка'}
+               for artist_id, name in list(page.artists.items())[:25]]
+    return {'total': len(results), 'artists': results}
 
 
 @app.get('/api/artists')
