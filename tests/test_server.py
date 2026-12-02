@@ -71,3 +71,16 @@ def test_second_ballot_isolated_from_stale_requests():
     assert result['champion'] in {'0', '1'}
     assert result['rounds'][0]['matches'][0]['score'] == 50
     assert result['rounds'][0]['matches'][0]['tieWinner'] == result['champion']
+
+
+def test_catalog_falls_back_to_smaller_page():
+    artist = '12345678-1234-1234-1234-123456789012'
+    upstream_results = [
+        server.HTTPException(503),
+        {'count': 49, 'recordings': [{'id': 'record', 'title': 'Track'}]},
+    ]
+    with patch.object(server, 'mb', side_effect=upstream_results) as upstream:
+        result = client.get(f'/api/artists/{artist}/tracks?offset=25')
+    assert result.status_code == 200
+    assert result.json()['total'] == 49
+    assert [(call.args[1]['offset'], call.args[1]['limit']) for call in upstream.call_args_list] == [(25, 100), (25, 25)]

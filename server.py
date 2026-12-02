@@ -26,10 +26,14 @@ def artists(q:str=Query(min_length=1,max_length=150),offset:int=Query(0,ge=0,le=
 @app.get('/api/artists/{artist_id}/tracks')
 def tracks(artist_id:uuid.UUID,offset:int=Query(0,ge=0,le=1000000)):
     aid = str(artist_id)
-    data = mb('recording', {
-        'query': 'arid:' + aid,
-        'limit': 100, 'offset': offset,
-    })
+    params = {'query': 'arid:' + aid, 'limit': 100, 'offset': offset}
+    try:
+        data = mb('recording', params)
+    except HTTPException as error:
+        if error.status_code != 503:
+            raise
+        # A smaller search page can succeed when a large one overloads MusicBrainz.
+        data = mb('recording', {**params, 'limit': 25})
     return {
         'total': data.get('count', 0),
         'tracks': [recording(item, aid) for item in data.get('recordings', [])],
