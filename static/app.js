@@ -29,9 +29,23 @@ function id(){return crypto.randomUUID?.()||Array.from(crypto.getRandomValues(ne
 function saveLocal(){let list=get('tb-saved',[]).filter(t=>t.id!==active.id);list.unshift(active);put('tb-saved',list)}
 function progress(t){return t.rounds.flatMap(r=>r.matches).filter(m=>m.score!==null).length}
 function stopPoll(){if(poll)clearInterval(poll);poll=null}
-function page(p){stopPoll();viewPage=p;location.hash=p;render()}
-function render(){if(viewPage==='home')home();else if(viewPage==='preview')preview();else if(viewPage==='saved')saved();else if(viewPage==='community')community();else if(viewPage==='battle')battle();else if(viewPage==='history')history()}
-function hero(){return `<section class="hero"><div class="eyebrow">EVERY TRACK. ONE WINNER.</div><h1>Музыка против <span>музыки.</span></h1><p class="lead">Собери дискографии любимых артистов. Сравни каждую пару. Реши, какой трек достоин победы.</p>${offline?'<div class="notice">Автономная версия: ручное добавление, тестовый турнир и сохранение работают. Реальный поиск и сообщество доступны при запуске сервера.</div>':''}</section>`}
+function setRoute(route) {
+    if (location.hash !== '#' + route) location.hash = route;
+}
+function page(p){stopPoll();viewPage=p;setRoute(p);render()}
+function render(){
+    document.querySelectorAll('[data-page]').forEach(button => {
+        if (button.dataset.page === (viewPage === 'history' ? 'archive' : viewPage)) {
+            button.setAttribute('aria-current', 'page');
+        } else {
+            button.removeAttribute('aria-current');
+        }
+    });
+    if(viewPage==='archive')archive();
+    else if(viewPage==='home')home();else if(viewPage==='preview')preview();else if(viewPage==='saved')saved();else if(viewPage==='community')community();else if(viewPage==='battle')battle();else if(viewPage==='history')history()}
+function hero(){
+    return `<section class="hero"><div class="hero-copy"><h1>Музыка против <span>музыки.</span></h1><p class="lead">Выбери исполнителей, собери сетку и определи трек-победитель.</p>${offline?'<div class="notice">В автономной версии доступны ручное добавление, тестовый турнир и сохранение.</div>':''}</div><div class="hero-art" aria-hidden="true"><div class="hero-record"></div></div></section>`;
+}
 function home(){app.innerHTML=hero()+`<div class="layout"><div><section class="panel"><div class="section-top"><h2>01 / Исполнители</h2><span class="chip">${draft.artists.length} выбрано</span></div><form id="search-form" class="search"><input id="search" placeholder="SALUKI, 2hollis, любой артист..." value="${esc(searchTerm)}" required><button class="primary">Найти</button></form><div id="results">${resultsHtml()}</div><form id="yandex-import" class="search collection-import"><input name="url" type="url" aria-label="Ссылка на коллекцию Яндекс Музыки" placeholder="Ссылка на исполнителей Яндекс Музыки" required><button>Импортировать</button></form><p id="import-status" class="muted" role="status">${esc(importStatus)}</p><div class="actions" style="margin:14px 0"><button id="manual-artist">+ Добавить вручную</button><button id="demo" class="ghost">Тестовый турнир</button></div><h3>Выбранные артисты</h3>${draft.artists.length?draft.artists.map((a,i)=>`<div class="artist"><div class="avatar">${esc(a.name.slice(0,2).toUpperCase())}</div><div class="grow"><strong>${esc(a.name)}</strong><small>${esc(a.detail||'Пользовательский артист')}</small></div><button data-delartist="${i}" aria-label="Удалить">×</button></div>${draft.mode==='individual'?`<div class="artist-settings"><input type="number" min="1" max="1024" aria-label="Квота" placeholder="Треков" data-aquota="${i}" value="${a.quota||16}"><input type="number" aria-label="От года" placeholder="От года" data-afrom="${i}" value="${esc(a.from||'')}"><input type="number" aria-label="До года" placeholder="До года" data-ato="${i}" value="${esc(a.to||'')}"></div>`:''}`).join(''):'<div class="empty">Добавь первого исполнителя</div>'}</section><section class="panel"><div class="section-top"><h2>02 / Каталог</h2><span class="chip">${draft.tracks.length} записей</span></div><p class="muted">Загрузи доступные записи MusicBrainz. Архивный поиск показывает кандидатов, а не гарантированно удалённые или невышедшие треки.</p><div class="actions"><button id="load" ${!draft.artists.length||loading?'disabled':''}>Загрузить дискографии</button><button id="archive" ${!draft.artists.length||loading?'disabled':''}>Поиск редких записей</button><button id="custom">+ Свой трек</button><button id="cancel-load" ${loading?'':'hidden'}>Прервать загрузку</button></div><div id="load-status" class="notice" role="status" ${catalogStatus?'':'hidden'}>${esc(catalogStatus)}</div>${draft.loaded?'<p class="muted">Каталог обновлён. Можно повторить запрос или добавить записи вручную.</p>':''}</section></div><section class="panel sticky"><h2>03 / Настройки</h2><div class="field"><label>Название турнира</label><input id="name" placeholder="Мой музыкальный турнир" value="${esc(draft.name)}"></div><div class="field"><label>Размер сетки</label><div class="slots">${[4,8,16,32,64,128,256,512,1024].map(n=>`<button data-slot="${n}" class="${draft.slots===n?'on':''}">${n}</button>`).join('')}</div></div><div class="field"><label>Количество треков</label><select id="mode">${[['all','Вся доступная дискография'],['equal','Поровну по исполнителям'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([v,l])=>`<option value="${v}" ${draft.mode===v?'selected':''}>${l}</option>`).join('')}</select>${draft.mode==='fixed'?`<input style="margin-top:7px" id="quota" type="number" min="1" max="1024" value="${draft.quota}">`:''}</div><div class="field"><label>Период (годы)</label><div class="two"><input id="from" type="number" placeholder="От" value="${esc(draft.from)}"><input id="to" type="number" placeholder="До" value="${esc(draft.to)}"></div><label style="margin-top:8px"><input type="checkbox" id="unknown" ${draft.unknown?'checked':''}> Включать неизвестные даты</label></div><div class="field"><label>Категории</label><div class="checks">${Object.entries(cat).map(([v,l])=>`<label><input type="checkbox" data-type="${v}" ${draft.types.includes(v)?'checked':''}> ${l}</label>`).join('')}</div></div><div class="field"><label>Отбор при избытке</label><select id="selection">${[['random','Случайный'],['new','Сначала новые'],['old','Сначала старые'],['album','Равномерно по релизам'],['manual','Вручную в предпросмотре']].map(([v,l])=>`<option value="${v}" ${draft.selection===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="field"><label><input id="adaptive" type="checkbox" ${draft.adaptive?'checked':''}> Избегать пар с общим артистом, включая фиты (от 3 выбранных)</label></div><div class="field"><label>Доступ</label><select id="visibility"><option value="private" ${draft.visibility==='private'?'selected':''}>Личный</option><option value="link" ${draft.visibility==='link'?'selected':''}>По ссылке</option><option value="public" ${draft.visibility==='public'?'selected':''}>Публичный</option></select>${draft.visibility!=='private'?`<label style="margin-top:7px">Минимум голосов на матч</label><input id="minimum" type="number" min="1" max="100000" value="${draft.minimum}">`:''}</div><button class="primary wide" id="preview" ${loading?'disabled':''}>Проверить участников →</button></section></div>`;bindHome()}
 function resultsHtml(){return searchResults.length?`<div class="scroll" style="max-height:300px">${searchResults.map((a,i)=>`<div class="result"><div class="avatar">${esc(a.name.slice(0,2).toUpperCase())}</div><div class="grow"><strong>${esc(a.name)}</strong><small>${esc([a.detail,a.source].filter(Boolean).join(' · '))}</small></div><button data-add="${i}" ${draft.artists.some(x=>x.id===a.id)?'disabled':''}>${draft.artists.some(x=>x.id===a.id)?'Добавлен':'Добавить'}</button></div>`).join('')}</div><div class="pagination"><button id="prev-search" ${searchOffset===0?'disabled':''}>←</button><small>${searchOffset+1}–${searchOffset+searchResults.length} / ${searchTotal}</small><button id="next-search" ${searchOffset+searchResults.length>=searchTotal?'disabled':''}>→</button></div>`:''}
 let searchRequest;
@@ -275,7 +289,7 @@ function preview(){let {pool,chosen,counts}=selection(),selected=new Set(chosen.
     artistIds:[...new Set([...t.artistIds,...(t.sourceArtists||[])])],
 }));let adaptive=draft.adaptive&&draft.artists.length>2,name=draft.name.trim()||draft.artists.map(a=>a.name).join(' × ').slice(0,120)||'Музыкальный турнир';try{if(draft.visibility==='private'){active=E.create(ts,draft.slots,adaptive,name);saveLocal();openBattle(active)}else{let d=await api('/api/community',{name:name.slice(0,120),tracks:ts,slots:draft.slots,adaptive,public:draft.visibility==='public',minimum:Math.max(1,draft.minimum||1)});await openCommunity(d.id)}}catch(e){toast(e.message)}}}
 function openBattle(t){active=t;score=50;page('battle')}
-async function openCommunity(bid){try{active=await api('/api/community/'+encodeURIComponent(bid));score=active.myVote??50;let list=get('tb-community',[]);if(!list.includes(bid))put('tb-community',[bid,...list]);location.hash='community/'+bid;stopPoll();viewPage='battle';battle();startPoll()}catch(e){toast(e.message)}}
+async function openCommunity(bid){try{active=await api('/api/community/'+encodeURIComponent(bid));score=active.myVote??50;let list=get('tb-community',[]);if(!list.includes(bid))put('tb-community',[bid,...list]);setRoute('community/'+bid);stopPoll();viewPage='battle';battle();startPoll()}catch(e){toast(e.message)}}
 function startPoll(){stopPoll();if(!active?.community)return;let pending=false;const bid=active.id;poll=setInterval(async()=>{if(viewPage!=='battle'||pending)return;pending=true;const snapshot=active;try{let fresh=await api('/api/community/'+bid);if(viewPage!=='battle'||active!==snapshot||active.id!==bid)return;let old=curMatch(active),now=curMatch(fresh);if(old?.id!==now?.id||old?.revote!==now?.revote||active.voteCount!==fresh.voteCount||active.myVote!==fresh.myVote||active.champion!==fresh.champion){if(old?.id!==now?.id||old?.revote!==now?.revote)score=fresh.myVote??50;active=fresh;battle()}}catch{}finally{pending=false}},3500)}
 function curMatch(t){return t.rounds.at(-1).matches.find(x=>x.score===null)}
 function track(tid){return active.tracks.find(x=>x.id===tid)||{title:'Неизвестный трек',artist:'—'}}
@@ -345,8 +359,8 @@ function bindTrackCard(card, trackData) {
     cover.addEventListener('load', reveal, {once:true});
     if (cover.complete) reveal();
 }
-function battle(){if(!active)return page('home');let t=active,done=progress(t),total=t.tracks.length-1,rr=t.rounds.at(-1),m=curMatch(t);app.innerHTML=`<div class="arena"><div class="battle-head"><div class="eyebrow">${t.community?'КОЛЛЕКТИВНЫЙ':'ЛИЧНЫЙ'} ТУРНИР</div><h1>${esc(t.name)}</h1><div class="line"><small>Раунд ${rr.number} · ${rr.matches.length} матчей</small><small>${done} / ${total} сыграно</small></div><div class="progress"><i style="width:${100*done/total}%"></i></div><div class="actions" style="justify-content:center"><button id="history">История раундов</button><button id="exit">Сохранить и выйти</button>${t.community?'<button id="share">Ссылка для друзей</button>':''}${!t.community&&done?'<button id="undo">↶ Отменить результат</button>':''}</div></div>${t.champion?`<section class="panel final"><div class="trophy">♜</div><div class="eyebrow">ПОБЕДИТЕЛЬ ТУРНИРА</div><h1>${esc(track(t.champion).title)}</h1><h2>${esc(track(t.champion).artist)}</h2><p>${done} матчей · ${t.rounds.length} раундов</p><div class="actions" style="justify-content:center">${links(track(t.champion))}</div></section>${stats(t)}`:m?`<div class="versus">${card(track(m.a),false)}${card(track(m.b),true)}</div> ${t.adaptive&&E.conflict(track(m.a),track(m.b))?'<p class="notice">У треков общий исполнитель. Для этих участников жеребьёвка уже свела число таких пар к минимуму.</p>':''}<section class="panel" style="margin-top:18px"><div class="score-display"><span id="left-score">${score}%</span><small>VS</small><span id="right-score">${100-score}%</span></div><div class="scorebar"><div id="score-fill" style="width:${score}%"></div></div><input id="score" type="range" min="0" max="100" step="1" value="${score}" aria-label="Процент первой композиции"><div class="quick">${[0,10,20,30,40,45,49,50,51,55,60,70,80,90,100].map(v=>`<button data-score="${v}">${v}:${100-v}</button>`).join('')}</div><p style="text-align:center" id="score-text"></p>${m.revote?'<div class="notice">Ничья: повторное голосование. При второй ничьей победителя определит жеребьёвка.</div>':''}${t.community?`<div class="notice">Голосов: ${t.voteCount||0} / минимум ${t.minimum}. ${t.myVote!==null&&t.myVote!==undefined?'Твой голос: '+t.myVote+':'+(100-t.myVote)+'. Его можно изменить.':''}</div>`:''}<button class="primary wide" id="confirm">${t.community?'Отправить голос':'Подтвердить результат →'}</button>${t.community&&t.owner?`<button class="wide" id="close-match" style="margin-top:9px" ${(t.voteCount||0)<t.minimum?'disabled':''}>Закрыть голосование и определить победителя</button>`:''}</section><p class="muted" style="text-align:center">Встроенный плеер доступен, если у записи есть ссылка на трек Яндекс Музыки.</p>`:'<div class="notice">Матчей нет.</div>'}</div>`;
-$('#history').onclick=()=>page('history');$('#exit').onclick=()=>page('saved');$('#undo')?.addEventListener('click',()=>{E.undo(t);score=50;saveLocal();battle()});$('#share')?.addEventListener('click',async()=>{let u=location.origin+location.pathname+'#community/'+t.id;try{await navigator.clipboard.writeText(u);toast('Ссылка скопирована')}catch{prompt('Ссылка для приглашения',u)}});
+function battle(){if(!active)return page('home');if(active.community)saveCommunityHistory(active);let t=active,done=progress(t),total=t.tracks.length-1,rr=t.rounds.at(-1),m=curMatch(t);app.innerHTML=`<div class="arena"><div class="battle-head"><div class="eyebrow">${t.community?'КОЛЛЕКТИВНЫЙ':'ЛИЧНЫЙ'} ТУРНИР</div><h1>${esc(t.name)}</h1><div class="line"><small>Раунд ${rr.number} · ${rr.matches.length} матчей</small><small>${done} / ${total} сыграно</small></div><div class="progress"><i style="width:${100*done/total}%"></i></div><div class="actions" style="justify-content:center"><button id="history">История раундов</button><button id="exit">Сохранить и выйти</button>${t.community?'<button id="share">Ссылка для друзей</button>':''}${!t.community&&done?'<button id="undo">↶ Отменить результат</button>':''}</div></div>${t.champion?`<section class="panel final"><div class="trophy">♜</div><div class="eyebrow">ПОБЕДИТЕЛЬ ТУРНИРА</div><h1>${esc(track(t.champion).title)}</h1><h2>${esc(track(t.champion).artist)}</h2><p>${done} матчей · ${t.rounds.length} раундов</p><div class="actions" style="justify-content:center">${links(track(t.champion))}</div></section>${stats(t)}`:m?`<div class="versus">${card(track(m.a),false)}${card(track(m.b),true)}</div> ${t.adaptive&&E.conflict(track(m.a),track(m.b))?'<p class="notice">У треков общий исполнитель. Для этих участников жеребьёвка уже свела число таких пар к минимуму.</p>':''}<section class="panel" style="margin-top:18px"><div class="score-display"><span id="left-score">${score}%</span><small>VS</small><span id="right-score">${100-score}%</span></div><div class="scorebar"><div id="score-fill" style="width:${score}%"></div></div><input id="score" type="range" min="0" max="100" step="1" value="${score}" aria-label="Процент первой композиции"><div class="quick">${[0,10,20,30,40,45,49,50,51,55,60,70,80,90,100].map(v=>`<button data-score="${v}">${v}:${100-v}</button>`).join('')}</div><p style="text-align:center" id="score-text"></p>${m.revote?'<div class="notice">Ничья: повторное голосование. При второй ничьей победителя определит жеребьёвка.</div>':''}${t.community?`<div class="notice">Голосов: ${t.voteCount||0} / минимум ${t.minimum}. ${t.myVote!==null&&t.myVote!==undefined?'Твой голос: '+t.myVote+':'+(100-t.myVote)+'. Его можно изменить.':''}</div>`:''}<button class="primary wide" id="confirm">${t.community?'Отправить голос':'Подтвердить результат →'}</button>${t.community&&t.owner?`<button class="wide" id="close-match" style="margin-top:9px" ${(t.voteCount||0)<t.minimum?'disabled':''}>Закрыть голосование и определить победителя</button>`:''}</section><p class="muted" style="text-align:center">Встроенный плеер доступен, если у записи есть ссылка на трек Яндекс Музыки.</p>`:'<div class="notice">Матчей нет.</div>'}</div>`;
+$('#history').onclick=()=>openHistory(t);$('#exit').onclick=()=>page('saved');$('#undo')?.addEventListener('click',()=>{E.undo(t);score=50;saveLocal();battle()});$('#share')?.addEventListener('click',async()=>{let u=location.origin+location.pathname+'#community/'+t.id;try{await navigator.clipboard.writeText(u);toast('Ссылка скопирована')}catch{prompt('Ссылка для приглашения',u)}});
 if(m&&!t.champion){
 const cards=app.querySelectorAll('.track-card');
 bindTrackCard(cards[0],track(m.a));
@@ -354,7 +368,114 @@ bindTrackCard(cards[1],track(m.b));
 function update(){ $('#score').value=score;$('#left-score').textContent=score+'%';$('#right-score').textContent=(100-score)+'%';$('#score-fill').style.width=score+'%';$('#score-text').textContent=score===50?'Равенство':`Преимущество: ${score>50?track(m.a).title:track(m.b).title} · ${Math.abs(score*2-100)} п.п.`;$('#confirm').disabled=!t.community&&score===50;}$('#score').oninput=e=>{score=+e.target.value;update()};document.querySelectorAll('[data-score]').forEach(b=>b.onclick=()=>{score=+b.dataset.score;update()});update();$('#confirm').onclick=async()=>{if(t.community){try{active=await api('/api/community/'+t.id+'/vote',{match:m.id,score,ballot:m.revote?2:1});battle();toast('Голос сохранён')}catch(e){toast(e.message)}}else{E.advance(t,score);score=50;saveLocal();battle()}};$('#close-match')?.addEventListener('click',async()=>{if(!confirm('Закрыть голосование?'))return;try{active=await api('/api/community/'+t.id+'/close',{match:m.id,ballot:m.revote?2:1});score=50;battle()}catch(e){toast(e.message)}})} }
 function stats(t){let ms=t.rounds.flatMap(r=>r.matches).filter(m=>m.score!==null);let victories=new Map();for(let m of ms){let w=track(m.tieWinner||(m.score>50?m.a:m.b));victories.set(w.artist,(victories.get(w.artist)||0)+1)}let ordered=ms.slice().sort((a,b)=>Math.abs(a.score-50)-Math.abs(b.score-50));let label=m=>m?`${esc(track(m.a).title)} / ${esc(track(m.b).title)} — ${format(m.score)}:${format(100-m.score)}`:'—';return `<section class="panel"><h2>Статистика</h2><div class="stats"><div><strong>${ms.length}</strong><small>Матчей</small></div><div><strong>${t.rounds.reduce((s,r)=>s+r.internal,0)}</strong><small>Внутренних пар</small></div><div><strong>${t.rounds.reduce((s,r)=>s+r.byes.length,0)}</strong><small>Автопроходов</small></div></div><h3>Самый близкий матч</h3><p>${label(ordered[0])}</p><h3>Самая уверенная победа</h3><p>${label(ordered.at(-1))}</p><h3>Победы по кредитам исполнителей</h3>${[...victories].sort((a,b)=>b[1]-a[1]).map(([a,n])=>`<div class="line"><span>${esc(a)}</span><strong>${n}</strong></div>`).join('')}</section>`}
 const format=n=>Number.isInteger(n)?n:n.toFixed(2);
-function history(){if(!active)return page('home');let t=active;app.innerHTML=`<div class="section-top"><h1 style="font-size:36px">История раундов</h1><button id="return">← К турниру</button></div><p class="muted">Пары следующего раунда формируются только после завершения предыдущего. Горизонтальная прокрутка для больших сеток.</p><div class="rounds">${t.rounds.map((r,index)=>`<section class="panel round"><h3>Раунд ${r.number}</h3><small>${r.internal} внутренних пар · ${r.byes.length} автопроходов</small>${r.byes.map(i=>`<div class="match"><strong>${esc(track(i).title)}</strong><br><small>${esc(track(i).artist)} · BYE</small></div>`).join('')}${r.matches.map(m=>{let winner=m.score===null?null:m.tieWinner||(m.score>50?m.a:m.b);return `<div class="match"><div class="line ${winner===m.a?'winner':''}"><span>${esc(track(m.a).title)}</span><b>${m.score===null?'—':format(m.score)+'%'}</b></div><small>${esc(track(m.a).artist)}</small><hr style="border:0;border-top:1px solid #393641"><div class="line ${winner===m.b?'winner':''}"><span>${esc(track(m.b).title)}</span><b>${m.score===null?'—':format(100-m.score)+'%'}</b></div><small>${esc(track(m.b).artist)}</small>${!t.community&&m.score!==null?`<div><button data-edit-round="${index}" data-edit-match="${esc(m.id)}">Изменить счёт</button></div>`:''}</div>`}).join('')}</section>`).join('')}</div>${t.champion?stats(t):''}`;$('#return').onclick=()=>{if(t.community)openCommunity(t.id);else page('battle')}
+function saveCommunityHistory(tournament) {
+    const list = get('tb-community-history', []);
+    const {id, name, rounds, tracks, champion} = tournament;
+    const previous = list.find(item => item.id === id);
+    if (previous && JSON.stringify(previous.rounds) === JSON.stringify(rounds)) return;
+    put('tb-community-history', [
+        {id, name, rounds, tracks, champion, community:true, updated:Date.now()},
+        ...list.filter(item => item.id !== id),
+    ]);
+}
+
+function openHistory(tournament) {
+    active = tournament;
+    stopPoll();
+    viewPage = 'history';
+    setRoute('history/' + (tournament.community ? 'community/' : 'local/') + encodeURIComponent(tournament.id));
+    render();
+}
+
+async function restoreHistory(kind, id) {
+    const stored = get(kind === 'community' ? 'tb-community-history' : 'tb-saved', []).find(item => item.id === id);
+    if (stored) {
+        openHistory(stored);
+    } else if (kind === 'community') {
+        page('archive');
+        try {
+            const tournament = await api('/api/community/' + encodeURIComponent(id));
+            if (viewPage !== 'archive') return;
+            saveCommunityHistory(tournament);
+            openHistory(tournament);
+        } catch (error) {
+            toast(error.message);
+        }
+    } else {
+        page('archive');
+    }
+}
+
+function archive() {
+    const snapshots = get('tb-community-history', []);
+    const known = new Set(snapshots.map(item => item.id));
+    const entries = [...get('tb-saved', []), ...snapshots].sort((a,b) => (b.updated ?? 0) - (a.updated ?? 0));
+    const older = get('tb-community', []).filter(id => !known.has(id));
+    app.innerHTML = `<section class="archive-head"><h1>История турниров</h1><p class="muted">Счёт и сетка сохраняются в этом браузере.</p></section>
+        <div class="archive-grid">${entries.map((item,index)=>`<article class="panel archive-card">
+            <small>${item.community?'Коллективный':'Личный'} · ${item.champion?'Завершён':'В процессе'}</small>
+            <h2>${esc(item.name)}</h2>
+            <p class="muted">${progress(item)} из ${item.tracks.length-1} матчей</p>
+            <button data-archive="${index}">Открыть сетку →</button>
+        </article>`).join('')}${older.map((id,index)=>`<article class="panel archive-card"><h2>Коллективный турнир</h2><button data-older="${index}">Загрузить историю →</button></article>`).join('')}
+        ${!entries.length&&!older.length?'<div class="empty">История появится после создания турнира.</div>':''}</div>`;
+    app.querySelectorAll('[data-archive]').forEach(button => button.onclick = () => openHistory(entries[Number(button.dataset.archive)]));
+    app.querySelectorAll('[data-older]').forEach(button => button.onclick = () => restoreHistory('community', older[Number(button.dataset.older)]));
+}
+
+function exportHistory(tournament) {
+    const lines = [tournament.name];
+    for (const round of tournament.rounds) {
+        lines.push('', 'Раунд ' + round.number);
+        for (const id of round.byes) lines.push('Автопроход · ' + track(id).title);
+        for (const match of round.matches) {
+            const a = track(match.a);
+            const b = track(match.b);
+            const result = match.score === null ? 'ожидается' : format(match.score) + '% : ' + format(100 - match.score) + '%';
+            const tie = match.tieWinner ? ' · победитель по жеребьёвке: ' + track(match.tieWinner).title : '';
+            lines.push(`${a.artist} — ${a.title} / ${b.artist} — ${b.title} · ${result}${tie}`);
+        }
+    }
+    if (tournament.champion) lines.push('', 'Победитель · ' + track(tournament.champion).title);
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], {type:'text/plain;charset=utf-8'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'TrackBattle-' + tournament.id + '.txt';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function history() {
+    if (!active) return page('archive');
+    const t = active;
+    const roundLinks = t.rounds.map(round => `<button data-round="${round.number}">${round.number}</button>`).join('');
+    app.innerHTML = `<section class="archive-head">
+        <div class="actions"><button id="back-archive">← История</button><button id="return">К турниру →</button><button id="export-history">Скачать результаты</button></div>
+        <h1>${esc(t.name)}</h1>
+        <div class="line"><p class="muted">${progress(t)} из ${t.tracks.length-1} матчей</p>${t.champion?`<strong class="champion-pill">Победитель · ${esc(track(t.champion).title)}</strong>`:''}</div>
+    </section>
+    <div class="bracket-toolbar"><span>Раунды</span>${roundLinks}</div>
+    <div class="rounds bracket" tabindex="0" aria-label="Турнирная сетка">${t.rounds.map((round,index)=>`<section class="panel round" data-column="${round.number}">
+        <h2>Раунд ${round.number}</h2><small>${round.internal} внутренних пар · ${round.byes.length} автопроходов</small>
+        ${round.byes.map(id=>`<div class="match"><strong>${esc(track(id).title)}</strong><br><small>${esc(track(id).artist)} · Автопроход</small></div>`).join('')}
+        ${round.matches.map(match => {
+            const winner = match.score === null ? null : match.tieWinner || (match.score > 50 ? match.a : match.b);
+            const sides = [match.a,match.b].map((id,side) => `<div class="match-side ${winner===id?'winner':''}">
+                <div class="grow"><strong>${esc(track(id).title)}</strong><small>${esc(track(id).artist)}</small></div>
+                <b>${match.score===null?'—':format(side===0?match.score:100-match.score)+'%'}</b></div>`).join('');
+            return `<div class="match">${sides}${!t.community&&match.score!==null?`<button class="edit-result" data-edit-round="${index}" data-edit-match="${esc(match.id)}">Изменить счёт</button>`:''}</div>`;
+        }).join('')}
+    </section>`).join('')}</div>${t.champion?stats(t):''}`;
+    $('#back-archive').onclick = () => page('archive');
+    $('#export-history').onclick = () => exportHistory(t);
+    $('#return').onclick = () => t.community ? openCommunity(t.id) : openBattle(t);
+    app.querySelectorAll('[data-round]').forEach(button => {
+        button.onclick = () => {
+            const column = app.querySelector(`[data-column="${button.dataset.round}"]`);
+            const bracket = column.parentElement;
+            bracket.scrollLeft += column.getBoundingClientRect().left - bracket.getBoundingClientRect().left;
+        };
+    });
     app.querySelectorAll('[data-edit-match]').forEach(button => {
         button.onclick = () => editMatch(t, Number(button.dataset.editRound), button.dataset.editMatch);
     });
@@ -400,9 +521,25 @@ function editMatch(tournament, roundIndex, matchId) {
     update();
     dialog.showModal();
 }
-function saved(){let l=get('tb-saved',[]),c=get('tb-community',[]);app.innerHTML=`<div class="eyebrow">SAVE & CONTINUE</div><h1 style="font-size:45px">Мои турниры</h1><section class="panel">${l.map((t,i)=>`<div class="saved-row"><div class="grow"><strong>${esc(t.name)}</strong><small style="display:block">${t.tracks.length} треков · ${progress(t)} / ${t.tracks.length-1} матчей ${t.champion?' · завершён':''}</small><div class="progress"><i style="width:${progress(t)/(t.tracks.length-1)*100}%"></i></div></div><button data-resume="${i}">Открыть</button><button data-remove="${i}" aria-label="Удалить турнир">×</button></div>`).join('')||'<div class="empty">Личных сохранений пока нет</div>'}</section>${c.length?`<section class="panel"><h2>Коллективные турниры</h2>${c.map((x,i)=>`<div class="saved-row"><span>Турнир ${i+1} · ${esc(x.slice(0,8))}</span><button data-cresume="${i}">Открыть</button></div>`).join('')}</section>`:''}<button class="primary" id="new">+ Новый турнир</button>`;document.querySelectorAll('[data-resume]').forEach(b=>b.onclick=()=>openBattle(l[+b.dataset.resume]));document.querySelectorAll('[data-remove]').forEach(b=>b.onclick=()=>{if(confirm('Удалить сохранение?')){l.splice(+b.dataset.remove,1);put('tb-saved',l);saved()}});document.querySelectorAll('[data-cresume]').forEach(b=>b.onclick=()=>openCommunity(c[+b.dataset.cresume]));$('#new').onclick=()=>{draft=defaults();page('home')}}
+function saved(){let l=get('tb-saved',[]),c=get('tb-community',[]);app.innerHTML=`<div class="eyebrow">SAVE & CONTINUE</div><h1 style="font-size:45px">Мои турниры</h1><section class="panel">${l.map((t,i)=>`<div class="saved-row"><div class="grow"><strong>${esc(t.name)}</strong><small style="display:block">${t.tracks.length} треков · ${progress(t)} / ${t.tracks.length-1} матчей ${t.champion?' · завершён':''}</small><div class="progress"><i style="width:${progress(t)/(t.tracks.length-1)*100}%"></i></div></div><button data-resume="${i}">Открыть</button></div>`).join('')||'<div class="empty">Личных сохранений пока нет</div>'}</section>${c.length?`<section class="panel"><h2>Коллективные турниры</h2>${c.map((x,i)=>`<div class="saved-row"><span>Турнир ${i+1} · ${esc(x.slice(0,8))}</span><button data-cresume="${i}">Открыть</button></div>`).join('')}</section>`:''}<button class="primary" id="new">+ Новый турнир</button>`;document.querySelectorAll('[data-resume]').forEach(b=>b.onclick=()=>openBattle(l[+b.dataset.resume]));document.querySelectorAll('[data-cresume]').forEach(b=>b.onclick=()=>openCommunity(c[+b.dataset.cresume]));$('#new').onclick=()=>{draft=defaults();page('home')}}
 async function community(){app.innerHTML=`<div class="eyebrow">COMMUNITY BATTLE</div><h1 style="font-size:45px">Сообщество</h1><section class="panel"><h2>Присоединиться по ссылке</h2><form class="search" id="join"><input placeholder="Ссылка или ID турнира" id="join-id" required><button>Открыть</button></form></section><section class="panel"><h2>Публичные турниры</h2><div id="public-list">Загрузка...</div></section>`;$('#join').onsubmit=e=>{e.preventDefault();let v=$('#join-id').value.trim().split('#community/').at(-1);openCommunity(v)};try{let list=await api('/api/community');if(viewPage!=='community')return;$('#public-list').innerHTML=list.map((t,i)=>`<div class="saved-row"><div class="grow"><strong>${esc(t.name)}</strong><small style="display:block">${t.count} треков · ${t.finished?'Завершён':'Идёт голосование'}</small></div><button data-join="${i}">Открыть</button></div>`).join('')||'<div class="empty">Пока нет публичных турниров</div>';document.querySelectorAll('[data-join]').forEach(b=>b.onclick=()=>openCommunity(list[+b.dataset.join].id))}catch(e){if($('#public-list'))$('#public-list').textContent=e.message}}
 for(let b of document.querySelectorAll('[data-page]'))b.onclick=()=>page(b.dataset.page);
 document.querySelector('.brand').onclick=e=>{e.preventDefault();page('home')};
 window.addEventListener('keydown',e=>{if(viewPage!=='battle'||!curMatch(active)||['INPUT','TEXTAREA','BUTTON','SELECT'].includes(document.activeElement?.tagName))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();score=Math.max(0,Math.min(100,score+(e.key==='ArrowLeft'?1:-1)));$('#score').value=score;$('#score').dispatchEvent(new Event('input'))}else if(e.key==='Enter'&&!$('#confirm')?.disabled)$('#confirm')?.click()});
-if(location.hash.startsWith('#community/'))openCommunity(location.hash.slice(11));else if(location.hash==='#saved')page('saved');else if(location.hash==='#community')page('community');else page('home');
+function restoreRoute() {
+    const route = location.hash;
+    if (route === '#' + viewPage && app.firstElementChild) return;
+    const historyRoute = route.match(/^#history\/(local|community)\/([a-zA-Z0-9_-]+)$/);
+    if (historyRoute) {
+        if (viewPage !== 'history' || active?.id !== historyRoute[2]) restoreHistory(historyRoute[1], historyRoute[2]);
+    } else if (route.startsWith('#community/')) {
+        const id = route.slice(11);
+        if (viewPage !== 'battle' || active?.id !== id) openCommunity(id);
+    } else {
+        const name = route.slice(1);
+        const destination = name === 'battle' && active ? 'battle' : ['archive','saved','community','home','preview'].includes(name) ? name : 'home';
+        if (viewPage !== destination || !app.firstElementChild) page(destination);
+    }
+}
+window.addEventListener('hashchange', restoreRoute);
+restoreRoute();
