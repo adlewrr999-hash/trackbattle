@@ -60,16 +60,28 @@ async function doSearch(offset = 0) {
     $('#results').innerHTML = '<div class="notice">Поиск MusicBrainz…</div>';
     try {
         const query = encodeURIComponent(term);
-        let data = await api('/api/artists?q=' + query + '&offset=' + offset, undefined, request.signal);
-        let fallbackError = '';
-        if (!offset && !data.artists.length) {
-            try {
-                data = await api('/api/yandex/search?q=' + query, undefined, request.signal);
-            } catch (error) {
-                if (error.name === 'AbortError') throw error;
-                fallbackError = 'Яндекс Музыка недоступна для автоматического поиска. ';
+        let data;
+        const unavailable = [];
+        try {
+            data = await api('/api/artists?q=' + query + '&offset=' + offset, undefined, request.signal);
+        } catch (error) {
+            if (offset || error.name === 'AbortError') throw error;
+            unavailable.push('MusicBrainz');
+            data = {artists:[], total:0};
+        }
+        if (!offset) {
+            for (const [source, path] of [['Яндекс Музыка','/api/yandex/search'], ['Genius','/api/genius/search']]) {
+                if (data.artists.length) break;
+                try {
+                    data = await api(path + '?q=' + query, undefined, request.signal);
+                    if (data.configured === false) unavailable.push(source);
+                } catch (error) {
+                    if (error.name === 'AbortError') throw error;
+                    unavailable.push(source);
+                }
             }
         }
+        const fallbackError = unavailable.length ? `Недоступные источники: ${unavailable.join(', ')}. ` : '';
         if (request !== searchRequest || viewPage !== 'home') return;
         searchOffset = offset;
         searchResults = data.artists;
@@ -175,7 +187,7 @@ let catalogStatus = '';
 async function loadCatalog(archive) {
     if (loading) return;
     const target = draft;
-    const artists = draft.artists.filter(a => !/^(manual|demo)-/.test(a.id) && (!archive || !a.id.startsWith('yandex-')));
+    const artists = draft.artists.filter(a => !/^(manual|demo)-/.test(a.id) && (!archive || !/^(yandex|genius)-/.test(a.id)));
     if (!artists.length) return toast(archive ? 'Для поиска редких записей добавь исполнителя из MusicBrainz.' : 'Добавь исполнителя с доступным каталогом.');
     const request = new AbortController();
     catalogRequest = request;
@@ -197,11 +209,15 @@ async function loadCatalog(archive) {
         for (const artist of artists) {
             if (request.signal.aborted || draft !== target) break;
             let offset = 0;
+            let geniusPage = 1;
+            const fromGenius = artist.id.startsWith('genius-');
             try {
                 while (target.artists.some(item => item.id === artist.id)) {
                     const path = artist.id.startsWith('yandex-')
                         ? `/api/yandex/artists/${encodeURIComponent(artist.id.slice(7))}/tracks?offset=${offset}`
-                        : `/api/artists/${encodeURIComponent(artist.id)}/${archive ? 'archive' : 'tracks'}?offset=${offset}`;
+                        : fromGenius
+                            ? `/api/genius/artists/${encodeURIComponent(artist.id.slice(7))}/tracks?page=${geniusPage}`
+                            : `/api/artists/${encodeURIComponent(artist.id)}/${archive ? 'archive' : 'tracks'}?offset=${offset}`;
                     const data = await api(path, undefined, request.signal);
                     if (draft !== target || !target.artists.some(item => item.id === artist.id)) break;
                     for (const track of data.tracks) {
@@ -214,7 +230,10 @@ async function loadCatalog(archive) {
                     }
                     offset += data.tracks.length;
                     progress();
-                    if (offset >= data.total) break;
+                    if (fromGenius) {
+                        if (!Number.isInteger(data.nextPage) || data.nextPage <= geniusPage) break;
+                        geniusPage = data.nextPage;
+                    } else if (offset >= data.total) break;
                     if (!data.tracks.length) throw Error('Каталог вернул пустую страницу до конца списка.');
                 }
                 completed++;

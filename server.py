@@ -3,6 +3,7 @@ from pathlib import Path
 import os, time, uuid, json, sqlite3, secrets, hashlib, random
 from contextlib import contextmanager, closing
 from catalog import mb, recording
+from genius_catalog import artist_tracks, search_artists
 from yandex_music import artist_page_name, collection_artists, public_page
 from urllib.parse import urlencode
 import networkx as nx
@@ -47,6 +48,18 @@ def yandex_tracks(artist_id: str, offset: int = Query(0, ge=0)):
          'source': 'Яндекс Музыка', 'url': f'https://music.yandex.ru/album/{album}/track/{track_id}'}
         for track_id, (album, title) in items[offset:offset + 100]
     ]}
+
+
+@app.get('/api/genius/search')
+def genius_search(q: str = Query(min_length=1, max_length=150)):
+    return search_artists(q.strip())
+
+
+@app.get('/api/genius/artists/{artist_id}/tracks')
+def genius_tracks(artist_id: int, page: int = Query(1, ge=1, le=10000)):
+    if artist_id <= 0:
+        raise HTTPException(422, 'Некорректный идентификатор Genius.')
+    return artist_tracks(artist_id, page)
 
 
 @app.get('/api/yandex/search')

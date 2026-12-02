@@ -7,7 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && useradd --create-home --uid 10001 trackbattle \
     && mkdir /data \
     && chown trackbattle:trackbattle /data
-COPY --chmod=0644 catalog.py yandex_music.py server.py ./
+COPY --chmod=0644 catalog.py genius_catalog.py yandex_music.py server.py ./
 COPY static ./static
 RUN chmod -R a+rX ./static
 USER trackbattle
