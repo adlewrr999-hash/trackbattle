@@ -33,13 +33,20 @@ def recording_links(recording_id: uuid.UUID):
 
 
 @app.get('/api/yandex/artists/{artist_id}/tracks')
-def yandex_tracks(artist_id: str, offset: int = Query(0, ge=0)):
+def yandex_tracks(
+    artist_id: str, offset: int = Query(0, ge=0), name: str = Query('', max_length=150)
+):
     if not artist_id.isascii() or not artist_id.isdigit() or len(artist_id) > 20:
         raise HTTPException(422, 'Некорректный идентификатор артиста.')
     page = public_page(f'https://music.yandex.ru/artist/{artist_id}')
-    name = artist_page_name(page, artist_id)
     if not page.tracks:
         raise HTTPException(422, 'Яндекс Музыка не показала треки в открытой странице. Треки можно добавить вручную по ссылке.')
+    try:
+        name = artist_page_name(page, artist_id)
+    except HTTPException:
+        if not name.strip():
+            raise
+        name = name.strip()
     key = 'yandex-' + artist_id
     items = list(page.tracks.items())
     return {'total': len(items), 'tracks': [

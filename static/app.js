@@ -46,7 +46,7 @@ function render(){
 function hero(){
     return `<section class="hero"><div class="hero-copy"><h1>Музыка против <span>музыки.</span></h1><p class="lead">Выбери исполнителей, собери сетку и определи трек-победитель.</p>${offline?'<div class="notice">В автономной версии доступны ручное добавление, тестовый турнир и сохранение.</div>':''}</div><div class="hero-art" aria-hidden="true"><div class="hero-record"></div></div></section>`;
 }
-function home(){app.innerHTML=hero()+`<div class="layout"><div><section class="panel"><div class="section-top"><h2>01 / Исполнители</h2><span class="chip">${draft.artists.length} выбрано</span></div><form id="search-form" class="search"><input id="search" placeholder="SALUKI, 2hollis, любой артист..." value="${esc(searchTerm)}" required><button class="primary">Найти</button></form><div id="results">${resultsHtml()}</div><form id="yandex-import" class="search collection-import"><input name="url" type="url" aria-label="Ссылка на коллекцию Яндекс Музыки" placeholder="Ссылка на артиста или коллекцию Яндекс Музыки" required><button>Импортировать</button></form><p id="import-status" class="muted" role="status">${esc(importStatus)}</p><div class="actions" style="margin:14px 0"><button id="manual-artist">+ Добавить вручную</button><button id="demo" class="ghost">Тестовый турнир</button></div><h3>Выбранные артисты</h3>${draft.artists.length?draft.artists.map((a,i)=>`<div class="artist"><div class="avatar">${esc(a.name.slice(0,2).toUpperCase())}</div><div class="grow"><strong>${esc(a.name)}</strong><small>${esc(a.detail||'Пользовательский артист')}</small></div><button data-delartist="${i}" aria-label="Удалить">×</button></div>${draft.mode==='individual'?`<div class="artist-settings"><input type="number" min="1" max="1024" aria-label="Квота" placeholder="Треков" data-aquota="${i}" value="${a.quota||16}"><input type="number" aria-label="От года" placeholder="От года" data-afrom="${i}" value="${esc(a.from||'')}"><input type="number" aria-label="До года" placeholder="До года" data-ato="${i}" value="${esc(a.to||'')}"></div>`:''}`).join(''):'<div class="empty">Добавь первого исполнителя</div>'}</section><section class="panel"><div class="section-top"><h2>02 / Каталог</h2><span class="chip">${draft.tracks.length} записей</span></div><p class="muted">Загрузи доступные записи MusicBrainz. Архивный поиск показывает кандидатов, а не гарантированно удалённые или невышедшие треки.</p><div class="actions"><button id="load" ${!draft.artists.length||loading?'disabled':''}>Загрузить дискографии</button><button id="archive" ${!draft.artists.length||loading?'disabled':''}>Поиск редких записей</button><button id="custom">+ Свой трек</button><button id="cancel-load" ${loading?'':'hidden'}>Прервать загрузку</button></div><div id="load-status" class="notice" role="status" ${catalogStatus?'':'hidden'}>${esc(catalogStatus)}</div>${draft.loaded?'<p class="muted">Каталог обновлён. Можно повторить запрос или добавить записи вручную.</p>':''}</section></div><section class="panel sticky"><h2>03 / Настройки</h2><div class="field"><label>Название турнира</label><input id="name" placeholder="Мой музыкальный турнир" value="${esc(draft.name)}"></div><div class="field"><label>Размер сетки</label><div class="slots">${[4,8,16,32,64,128,256,512,1024].map(n=>`<button data-slot="${n}" class="${draft.slots===n?'on':''}">${n}</button>`).join('')}</div></div><div class="field"><label>Количество треков</label><select id="mode">${[['all','Вся доступная дискография'],['equal','Поровну по исполнителям'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([v,l])=>`<option value="${v}" ${draft.mode===v?'selected':''}>${l}</option>`).join('')}</select>${draft.mode==='fixed'?`<input style="margin-top:7px" id="quota" type="number" min="1" max="1024" value="${draft.quota}">`:''}</div><div class="field"><label>Период (годы)</label><div class="two"><input id="from" type="number" placeholder="От" value="${esc(draft.from)}"><input id="to" type="number" placeholder="До" value="${esc(draft.to)}"></div><label style="margin-top:8px"><input type="checkbox" id="unknown" ${draft.unknown?'checked':''}> Включать неизвестные даты</label></div><div class="field"><label>Категории</label><div class="checks">${Object.entries(cat).map(([v,l])=>`<label><input type="checkbox" data-type="${v}" ${draft.types.includes(v)?'checked':''}> ${l}</label>`).join('')}</div></div><div class="field"><label>Отбор при избытке</label><select id="selection">${[['random','Случайный'],['new','Сначала новые'],['old','Сначала старые'],['album','Равномерно по релизам'],['manual','Вручную в предпросмотре']].map(([v,l])=>`<option value="${v}" ${draft.selection===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="field"><label><input id="adaptive" type="checkbox" ${draft.adaptive?'checked':''}> Избегать пар с общим артистом, включая фиты (от 3 выбранных)</label></div><div class="field"><label>Доступ</label><select id="visibility"><option value="private" ${draft.visibility==='private'?'selected':''}>Личный</option><option value="link" ${draft.visibility==='link'?'selected':''}>По ссылке</option><option value="public" ${draft.visibility==='public'?'selected':''}>Публичный</option></select>${draft.visibility!=='private'?`<label style="margin-top:7px">Минимум голосов на матч</label><input id="minimum" type="number" min="1" max="100000" value="${draft.minimum}">`:''}</div><button class="primary wide" id="preview" ${loading?'disabled':''}>Проверить участников →</button></section></div>`;bindHome()}
+function home(){app.innerHTML=hero()+`<div class="layout"><div><section class="panel"><div class="section-top"><h2>01 / Исполнители</h2><span class="chip">${draft.artists.length} выбрано</span></div><form id="search-form" class="search"><input id="search" placeholder="SALUKI, 2hollis, любой артист..." value="${esc(searchTerm)}" required><button class="primary">Найти</button></form><div id="results">${resultsHtml()}</div><form id="yandex-import" class="search collection-import"><input name="url" type="url" aria-label="Ссылка на коллекцию Яндекс Музыки" placeholder="Ссылка на артиста или коллекцию Яндекс Музыки" required value="${esc(importUrl)}"><button>Импортировать</button>${importNeedsName?'<input name="artist-name" aria-label="Имя артиста" placeholder="Имя артиста, например mightymason" maxlength="150" required>':''}</form><p id="import-status" class="muted" role="status">${esc(importStatus)}</p><div class="actions" style="margin:14px 0"><button id="manual-artist">+ Добавить вручную</button><button id="demo" class="ghost">Тестовый турнир</button></div><h3>Выбранные артисты</h3>${draft.artists.length?draft.artists.map((a,i)=>`<div class="artist"><div class="avatar">${esc(a.name.slice(0,2).toUpperCase())}</div><div class="grow"><strong>${esc(a.name)}</strong><small>${esc(a.detail||a.source||'Пользовательский артист')}${a.yandexUrl?` · <a href="${esc(a.yandexUrl)}" rel="noopener noreferrer" target="_blank">Яндекс Музыка ↗</a>`:''}</small></div><button data-delartist="${i}" aria-label="Удалить">×</button></div>${draft.mode==='individual'?`<div class="artist-settings"><input type="number" min="1" max="1024" aria-label="Квота" placeholder="Треков" data-aquota="${i}" value="${a.quota||16}"><input type="number" aria-label="От года" placeholder="От года" data-afrom="${i}" value="${esc(a.from||'')}"><input type="number" aria-label="До года" placeholder="До года" data-ato="${i}" value="${esc(a.to||'')}"></div>`:''}`).join(''):'<div class="empty">Добавь первого исполнителя</div>'}</section><section class="panel"><div class="section-top"><h2>02 / Каталог</h2><span class="chip">${draft.tracks.length} записей</span></div><p class="muted">Загрузи доступные записи MusicBrainz. Архивный поиск показывает кандидатов, а не гарантированно удалённые или невышедшие треки.</p><div class="actions"><button id="load" ${!draft.artists.length||loading?'disabled':''}>Загрузить дискографии</button><button id="archive" ${!draft.artists.length||loading?'disabled':''}>Поиск редких записей</button><button id="custom">+ Свой трек</button><button id="cancel-load" ${loading?'':'hidden'}>Прервать загрузку</button></div><div id="load-status" class="notice" role="status" ${catalogStatus?'':'hidden'}>${esc(catalogStatus)}</div>${draft.loaded?'<p class="muted">Каталог обновлён. Можно повторить запрос или добавить записи вручную.</p>':''}</section></div><section class="panel sticky"><h2>03 / Настройки</h2><div class="field"><label>Название турнира</label><input id="name" placeholder="Мой музыкальный турнир" value="${esc(draft.name)}"></div><div class="field"><label>Размер сетки</label><div class="slots">${[4,8,16,32,64,128,256,512,1024].map(n=>`<button data-slot="${n}" class="${draft.slots===n?'on':''}">${n}</button>`).join('')}</div></div><div class="field"><label>Количество треков</label><select id="mode">${[['all','Вся доступная дискография'],['equal','Поровну по исполнителям'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([v,l])=>`<option value="${v}" ${draft.mode===v?'selected':''}>${l}</option>`).join('')}</select>${draft.mode==='fixed'?`<input style="margin-top:7px" id="quota" type="number" min="1" max="1024" value="${draft.quota}">`:''}</div><div class="field"><label>Период (годы)</label><div class="two"><input id="from" type="number" placeholder="От" value="${esc(draft.from)}"><input id="to" type="number" placeholder="До" value="${esc(draft.to)}"></div><label style="margin-top:8px"><input type="checkbox" id="unknown" ${draft.unknown?'checked':''}> Включать неизвестные даты</label></div><div class="field"><label>Категории</label><div class="checks">${Object.entries(cat).map(([v,l])=>`<label><input type="checkbox" data-type="${v}" ${draft.types.includes(v)?'checked':''}> ${l}</label>`).join('')}</div></div><div class="field"><label>Отбор при избытке</label><select id="selection">${[['random','Случайный'],['new','Сначала новые'],['old','Сначала старые'],['album','Равномерно по релизам'],['manual','Вручную в предпросмотре']].map(([v,l])=>`<option value="${v}" ${draft.selection===v?'selected':''}>${l}</option>`).join('')}</select></div><div class="field"><label><input id="adaptive" type="checkbox" ${draft.adaptive?'checked':''}> Избегать пар с общим артистом, включая фиты (от 3 выбранных)</label></div><div class="field"><label>Доступ</label><select id="visibility"><option value="private" ${draft.visibility==='private'?'selected':''}>Личный</option><option value="link" ${draft.visibility==='link'?'selected':''}>По ссылке</option><option value="public" ${draft.visibility==='public'?'selected':''}>Публичный</option></select>${draft.visibility!=='private'?`<label style="margin-top:7px">Минимум голосов на матч</label><input id="minimum" type="number" min="1" max="100000" value="${draft.minimum}">`:''}</div><button class="primary wide" id="preview" ${loading?'disabled':''}>Проверить участников →</button></section></div>`;bindHome()}
 function resultsHtml(){return searchResults.length?`<div class="scroll" style="max-height:300px">${searchResults.map((a,i)=>`<div class="result"><div class="avatar">${esc(a.name.slice(0,2).toUpperCase())}</div><div class="grow"><strong>${esc(a.name)}</strong><small>${esc([a.detail,a.source].filter(Boolean).join(' · '))}</small></div><button data-add="${i}" ${draft.artists.some(x=>x.id===a.id)?'disabled':''}>${draft.artists.some(x=>x.id===a.id)?'Добавлен':'Добавить'}</button></div>`).join('')}</div><div class="pagination"><button id="prev-search" ${searchOffset===0?'disabled':''}>←</button><small>${searchOffset+1}–${searchOffset+searchResults.length} / ${searchTotal}</small><button id="next-search" ${searchOffset+searchResults.length>=searchTotal?'disabled':''}>→</button></div>`:''}
 let searchRequest;
 async function doSearch(offset = 0) {
@@ -98,12 +98,29 @@ async function doSearch(offset = 0) {
     }
 }
 let importStatus = '';
+let importUrl = '';
+let importNeedsName = false;
+
+function directYandexArtistId(url) {
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol === 'https:' && ['music.yandex.ru', 'music.yandex.com'].includes(parsed.host)) {
+            return parsed.pathname.match(/^\/artist\/(\d{1,20})\/?$/)?.[1];
+        }
+    } catch {}
+}
+
 let importing = false;
 async function importCollection(event) {
     event.preventDefault();
     if (importing) return;
     const target = draft;
-    const url = new FormData(event.currentTarget).get('url');
+    const form = new FormData(event.currentTarget);
+    const url = form.get('url').trim();
+    const suppliedName = form.get('artist-name')?.trim();
+    const artistId = directYandexArtistId(url);
+    importUrl = url;
+    importNeedsName = false;
     importing = true;
     function status(message) {
         importStatus = message;
@@ -112,7 +129,9 @@ async function importCollection(event) {
     }
     status('Читаю открытую коллекцию…');
     try {
-        const {artists} = await api('/api/yandex/artists', {url});
+        const artists = suppliedName && artistId
+            ? [{id:artistId, name:suppliedName}]
+            : (await api('/api/yandex/artists', {url})).artists;
         let added = 0;
         let unresolved = 0;
         for (const artist of artists) {
@@ -120,28 +139,39 @@ async function importCollection(event) {
             status(`Добавлено: ${added}. Ищу ${artist.name} в MusicBrainz…`);
             const name = normalized(artist.name);
             if (target.artists.some(item => normalized(item.name) === name)) continue;
-            try {
-                const results = await api('/api/artists?q=' + encodeURIComponent(artist.name));
-                const matches = results.artists.filter(item => normalized(item.name) === name);
-                if (matches.length === 1 && draft === target) {
-                    if (!target.artists.some(item => item.id === matches[0].id)) {
-                        target.artists.push({...matches[0], quota:16});
-                        added++;
+            let match;
+            for (const endpoint of ['/api/artists', '/api/genius/search']) {
+                try {
+                    const results = await api(endpoint + '?q=' + encodeURIComponent(artist.name));
+                    const matches = results.artists.filter(item => normalized(item.name) === name);
+                    if (matches.length === 1) {
+                        match = matches[0];
+                        break;
                     }
-                    continue;
+                } catch {
+                    // A second catalog may still be available.
                 }
-            } catch (error) {
                 if (draft !== target) break;
             }
+            if (draft !== target) break;
+            const yandexUrl = 'https://music.yandex.ru/artist/' + artist.id;
+            if (match) {
+                if (!target.artists.some(item => item.id === match.id)) {
+                    target.artists.push({...match, yandexUrl, quota:16});
+                    added++;
+                }
+                continue;
+            }
             if (draft === target) {
-                target.artists.push({id:'yandex-'+artist.id, name:artist.name, detail:'Яндекс Музыка',quota:16});
+                target.artists.push({id:'yandex-'+artist.id, name:artist.name, detail:'Яндекс Музыка', yandexUrl, quota:16});
                 added++;
                 unresolved++;
             }
         }
         status(`Добавлено: ${added}.` + (unresolved ? ` Для ${unresolved} исполнителей загрузка пойдёт с открытой страницы Яндекс Музыки.` : ''));
     } catch (error) {
-        status(error.message);
+        importNeedsName = Boolean(artistId);
+        status(importNeedsName ? 'Не удалось прочитать имя. Введи имя артиста и снова нажми «Импортировать».' : error.message);
     } finally {
         importing = false;
         if (viewPage === 'home') home();
@@ -214,7 +244,7 @@ async function loadCatalog(archive) {
             try {
                 while (target.artists.some(item => item.id === artist.id)) {
                     const path = artist.id.startsWith('yandex-')
-                        ? `/api/yandex/artists/${encodeURIComponent(artist.id.slice(7))}/tracks?offset=${offset}`
+                        ? `/api/yandex/artists/${encodeURIComponent(artist.id.slice(7))}/tracks?offset=${offset}&name=${encodeURIComponent(artist.name)}`
                         : fromGenius
                             ? `/api/genius/artists/${encodeURIComponent(artist.id.slice(7))}/tracks?page=${geniusPage}`
                             : `/api/artists/${encodeURIComponent(artist.id)}/${archive ? 'archive' : 'tracks'}?offset=${offset}`;

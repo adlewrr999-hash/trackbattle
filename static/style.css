@@ -166,3 +166,5 @@ body {
     .hero-copy { max-width: 85%; }
     .hero-art { opacity: .48; }
 }
+.collection-import:has([name="artist-name"]) { flex-wrap: wrap; }
+.collection-import [name="artist-name"] { flex: 1 0 100%; }
