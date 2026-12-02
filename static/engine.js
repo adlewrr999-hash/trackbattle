@@ -1,0 +1,29 @@
+/* TrackBattle: deterministic maximum-cardinality matching of non-conflicting edges. */
+(function(root){
+'use strict';
+function rng(seed){let x=seed>>>0||1;return ()=>{x^=x<<13;x^=x>>>17;x^=x<<5;return (x>>>0)/4294967296;};}
+function shuffle(a,r){a=a.slice();for(let i=a.length-1;i>0;i--){let j=Math.floor(r()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;}
+function nextPower(n){return 2**Math.ceil(Math.log2(Math.max(2,n)));}
+function conflict(a,b){return a.artistIds.some(x=>b.artistIds.includes(x));}
+// Edmonds' blossom algorithm for maximum cardinality matching, general undirected graph.
+function blossom(g){const n=g.length, match=new Int32Array(n).fill(-1), p=new Int32Array(n),base=new Int32Array(n),used=new Uint8Array(n),marked=new Uint8Array(n),seen=new Uint8Array(n);
+function lca(a,b){seen.fill(0);while(true){a=base[a];seen[a]=1;if(match[a]===-1)break;a=p[match[a]];}while(true){b=base[b];if(seen[b])return b;b=p[match[b]];}}
+function mark(v,b,child){while(base[v]!==b){marked[base[v]]=marked[base[match[v]]]=1;p[v]=child;child=match[v];v=p[match[v]];}}
+function find(s){used.fill(0);p.fill(-1);for(let i=0;i<n;i++)base[i]=i;let q=[s];used[s]=1;for(let h=0;h<q.length;h++){let v=q[h];for(const u of g[v]){if(base[v]===base[u]||match[v]===u)continue;if(u===s||(match[u]!==-1&&p[match[u]]!==-1)){let b=lca(v,u);marked.fill(0);mark(v,b,u);mark(u,b,v);for(let i=0;i<n;i++)if(marked[base[i]]){base[i]=b;if(!used[i]){used[i]=1;q.push(i);}}}else if(p[u]===-1){p[u]=v;if(match[u]===-1){let x=u;while(x!==-1){let pv=p[x],nx=pv===-1?-1:match[pv];match[x]=pv;if(pv!==-1)match[pv]=x;x=nx;}return true;}let m=match[u];used[m]=1;q.push(m);}}}return false;}
+// Cheap greedy initialization, then augment to the exact optimum.
+for(let v=0;v<n;v++)if(match[v]===-1)for(const u of g[v])if(match[u]===-1){match[v]=u;match[u]=v;break;}
+for(let i=0;i<n;i++)if(match[i]===-1)find(i);return match;}
+function pairRound(tracks,capacity,adaptive,seed){let n=tracks.length;if(n<2)return {pairs:[],byes:tracks.slice(),internal:0};capacity=Math.min(capacity,nextPower(n));let b=capacity-n,r=rng(seed),t=shuffle(tracks,r),pairs=[],byes=[];
+if(!adaptive){byes=t.splice(0,b);for(let i=0;i<t.length;i+=2)pairs.push([t[i],t[i+1]]);}else{
+// Dummy vertices represent byes, with no dummy-dummy edges. Maximize good real pairs + assigned byes.
+let g=Array.from({length:capacity},()=>[]);for(let i=0;i<n;i++)for(let j=i+1;j<capacity;j++)if(j>=n||!conflict(t[i],t[j])){g[i].push(j);g[j].push(i);}let m=blossom(g);
+// Ensure every dummy is matched; exchange a real-real good edge if needed without reducing cardinality.
+for(let d=n;d<capacity;d++)if(m[d]===-1){let i=m.findIndex((v,k)=>k<n&&v===-1);if(i===-1){i=m.findIndex((v,k)=>k<n&&v>=0&&v<n);if(i===-1)throw Error('Bye allocation failed');m[m[i]]=-1;}m[d]=i;m[i]=d;}
+let leftovers=[];for(let i=0;i<n;i++){if(m[i]>=n)byes.push(t[i]);else if(m[i]===-1)leftovers.push(t[i]);else if(i<m[i])pairs.push([t[i],t[m[i]]]);}for(let i=0;i<leftovers.length;i+=2)pairs.push([leftovers[i],leftovers[i+1]]);}
+pairs=shuffle(pairs,r).map(p=>r()<.5?p:p.slice().reverse());return {pairs,byes,internal:pairs.filter(p=>conflict(...p)).length};}
+function makeRound(tracks,capacity,adaptive,seed,index){let p=pairRound(tracks,capacity,adaptive,(seed+Math.imul(index+1,2654435761))>>>0);return {number:index+1,capacity:Math.min(capacity,nextPower(tracks.length)),byes:p.byes.map(t=>t.id),internal:p.internal,matches:p.pairs.map((a,i)=>({id:`${index+1}-${i+1}`,a:a[0].id,b:a[1].id,score:null}))};}
+function create(tracks,slots,adaptive,name){if(tracks.length<2||tracks.length>slots||tracks.length>1024)throw Error('Неверное количество участников');let seed=(Math.random()*4294967296)>>>0;return {id:globalThis.crypto?.randomUUID?.()||String(Date.now()),name,tracks,slots,adaptive,seed,rounds:[makeRound(tracks,slots,adaptive,seed,0)],champion:null,updated:Date.now()};}
+function advance(t,score){if(!Number.isInteger(score)||score<0||score>100||score===50)throw Error('Выберите победителя');let r=t.rounds.at(-1),m=r.matches.find(x=>x.score===null);if(!m||t.champion)throw Error('Нет открытых матчей');m.score=score;if(r.matches.every(x=>x.score!==null)){let ids=[...r.byes,...r.matches.map(x=>x.score>50?x.a:x.b)];if(ids.length===1)t.champion=ids[0];else{let map=new Map(t.tracks.map(x=>[x.id,x]));t.rounds.push(makeRound(ids.map(x=>map.get(x)),r.capacity/2,t.adaptive,t.seed,t.rounds.length));}}t.updated=Date.now();return t;}
+function undo(t){if(!t.rounds.some(r=>r.matches.some(m=>m.score!==null)))return t;t.champion=null;while(t.rounds.length>1&&!t.rounds.at(-1).matches.some(m=>m.score!==null))t.rounds.pop();let m=t.rounds.at(-1).matches.filter(x=>x.score!==null).at(-1);if(m)m.score=null;t.updated=Date.now();return t;}
+root.TB={rng,shuffle,nextPower,conflict,blossom,pairRound,makeRound,create,advance,undo};if(typeof module!=='undefined')module.exports=root.TB;
+})(globalThis);
