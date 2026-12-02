@@ -3,6 +3,7 @@ from pathlib import Path
 import os, time, uuid, json, sqlite3, secrets, hashlib, random
 from contextlib import contextmanager, closing
 from catalog import mb, recording
+from yandex_music import collection_artists
 import networkx as nx
 from fastapi import FastAPI, HTTPException, Header, Query
 from fastapi.staticfiles import StaticFiles
@@ -13,6 +14,22 @@ DB=Path(os.environ.get('TRACKBATTLE_DB',str(ROOT/'trackbattle.sqlite3')))
 app=FastAPI(title='TrackBattle',version='0.1.0')
 @app.get('/api/health')
 def health():return {'ok':True,'provider':'MusicBrainz'}
+class CollectionLink(BaseModel):
+    url: str = Field(max_length=1000)
+
+
+@app.post('/api/yandex/artists')
+def import_yandex(body: CollectionLink):
+    return {'artists': collection_artists(body.url)}
+
+
+@app.get('/api/recordings/{recording_id}/links')
+def recording_links(recording_id: uuid.UUID):
+    data = mb(f'recording/{recording_id}', {'inc': 'url-rels'})
+    return {'urls': [item['url']['resource'] for item in data.get('relations', [])
+                     if item.get('url', {}).get('resource')]}
+
+
 @app.get('/api/artists')
 def artists(q:str=Query(min_length=1,max_length=150),offset:int=Query(0,ge=0,le=10000)):
     q = q.strip()
@@ -82,6 +99,8 @@ class Track(BaseModel):
     confidence: str = Field('', max_length=150)
     aliases: str = Field('', max_length=500)
     length: int | None = Field(default=None, ge=0)
+    releaseIds: list[str] = Field(default_factory=list, max_length=100)
+
 class BattleIn(BaseModel):
     name:str=Field(min_length=1,max_length=120);tracks:list[Track]=Field(min_length=2,max_length=1024);slots:int;adaptive:bool=True;public:bool=False;minimum:int=Field(1,ge=1,le=100000)
 class Vote(BaseModel):
