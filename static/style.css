@@ -182,3 +182,24 @@ body {
     color: #c1a8ff;
     margin-inline: 5px;
 }
+
+.track-card { position: relative; }
+.replace-track {
+    position: absolute;
+    top: 26px;
+    right: 26px;
+    z-index: 1;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 50%;
+    color: #fff;
+    background: #100e1ee8;
+    border-color: #ffffff60;
+    font-size: 23px;
+    line-height: 1;
+}
+.replace-track:hover { background: #422951; }
+@media (max-width: 720px) {
+    .replace-track { top: 18px; right: 18px; }
+}

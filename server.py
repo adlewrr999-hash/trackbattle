@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Header, Query
 from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from typing import Optional
+from typing import Literal, Optional
 ROOT=Path(__file__).parent
 DB=Path(os.environ.get('TRACKBATTLE_DB',str(ROOT/'trackbattle.sqlite3')))
 app=FastAPI(title='TrackBattle',version='0.1.0')
@@ -151,12 +151,27 @@ class Track(BaseModel):
 
 class BattleIn(BaseModel):
     name:str=Field(min_length=1,max_length=120);tracks:list[Track]=Field(min_length=2,max_length=1024);slots:int;adaptive:bool=True;public:bool=False;minimum:int=Field(1,ge=1,le=100000)
+    reserves: list[Track] = Field(default_factory=list, max_length=4096)
+
+
 class Vote(BaseModel):
     score:int=Field(ge=0,le=100,strict=True);match:str=Field(max_length=30)
     ballot: int = Field(default=1, ge=1, le=2)
+    revision: int = Field(default=0, ge=0)
 class Close(BaseModel):
     match: str = Field(max_length=30)
     ballot: int = Field(default=1, ge=1, le=2)
+    revision: int = Field(default=0, ge=0)
+
+class ReplaceTrack(BaseModel):
+    match: str = Field(max_length=30)
+    side: Literal['a', 'b']
+    revision: int = Field(default=0, ge=0)
+
+
+def all_tracks(state):
+    return [*state['tracks'], *state.get('substitutes', [])]
+
 
 def next_power(n):return 1<<(max(2,n)-1).bit_length()
 def round_for(ts,cap,adaptive,seed,index):
@@ -191,12 +206,20 @@ def view(c,r,s,token):
     if m:
         count=c.execute('SELECT count(*) FROM votes WHERE battle=? AND match=?',(s['id'],m['id'])).fetchone()[0]
         row=c.execute('SELECT score FROM votes WHERE battle=? AND match=? AND voter=?',(s['id'],m['id'],t)).fetchone();v=row[0] if row else None
-    return {**s,'owner':secrets.compare_digest(t,r['owner']),'voteCount':count,'myVote':v}
+    visible = {key: value for key, value in s.items() if key != 'reserves'}
+    return {**visible,'owner':secrets.compare_digest(t,r['owner']),'voteCount':count,'myVote':v}
 @app.post('/api/community')
 def new_battle(body:BattleIn,x_token:Optional[str]=Header(None)):
     owner=auth(x_token);ts=[t.model_dump() for t in body.tracks]
     if body.slots not in (4,8,16,32,64,128,256,512,1024) or len(ts)>body.slots or len({t['id'] for t in ts})!=len(ts):raise HTTPException(400,'Некорректная сетка')
     bid=secrets.token_urlsafe(16);seed=secrets.randbits(32);s={'id':bid,'name':body.name,'tracks':ts,'slots':body.slots,'adaptive':body.adaptive,'seed':seed,'rounds':[round_for(ts,body.slots,body.adaptive,seed,0)],'champion':None,'minimum':body.minimum,'public':body.public,'community':True}
+    used = {track['id'] for track in ts}
+    reserves = {}
+    for track in body.reserves:
+        if track.id not in used:
+            reserves.setdefault(track.id, track.model_dump())
+    if reserves:
+        s['reserves'] = list(reserves.values())
     with connect() as c:c.execute('INSERT INTO battles VALUES(?,?,?,?)',(bid,owner,json.dumps(s,ensure_ascii=False),int(body.public)))
     return {'id':bid}
 @app.get('/api/community')
@@ -206,12 +229,53 @@ def public_battles():
 @app.get('/api/community/{bid}')
 def get_battle(bid:str,x_token:Optional[str]=Header(None)):
     with connect() as c:r,s=load(c,bid);return view(c,r,s,x_token)
+@app.post('/api/community/{bid}/replace-track')
+def replace_track(bid: str, body: ReplaceTrack, x_token: Optional[str] = Header(None)):
+    organizer = auth(x_token)
+    with connect() as connection:
+        connection.execute('BEGIN IMMEDIATE')
+        row, state = load(connection, bid)
+        if not secrets.compare_digest(organizer, row['owner']):
+            raise HTTPException(403, 'Только организатор может заменить трек.')
+        match = current(state)
+        if not match or match['id'] != body.match or match.get('revision', 0) != body.revision:
+            raise HTTPException(409, 'Матч изменился. Обновите страницу.')
+        round_state = state['rounds'][-1]
+        if round_state['number'] != 1:
+            raise HTTPException(409, 'Замена доступна только в первом раунде.')
+        votes = connection.execute(
+            'SELECT 1 FROM votes WHERE battle=? AND match=? LIMIT 1', (bid, match['id'])
+        ).fetchone()
+        if votes or match.get('revote'):
+            raise HTTPException(409, 'Трек можно заменить только до первого голоса.')
+
+        tracks = {track['id']: track for track in all_tracks(state)}
+        previous = tracks[match[body.side]]
+        opponent = tracks[match['b' if body.side == 'a' else 'a']]
+        artist = next(iter(previous['artistIds']), None)
+        candidates = [
+            track for track in state.get('reserves', [])
+            if artist and track['artistIds'] and track['artistIds'][0] == artist and track['id'] not in tracks
+        ]
+        if not candidates:
+            raise HTTPException(409, 'У этого исполнителя нет свободных треков для замены.')
+        replacement = secrets.choice(candidates)
+        other_artists = set(opponent['artistIds'])
+        round_state['internal'] += bool(other_artists.intersection(replacement['artistIds'])) - bool(other_artists.intersection(previous['artistIds']))
+        round_state['replaced'] = True
+        match[body.side] = replacement['id']
+        match['revision'] = body.revision + 1
+        state.setdefault('substitutes', []).append(replacement)
+        connection.execute('UPDATE battles SET state=? WHERE id=?', (json.dumps(state, ensure_ascii=False), bid))
+        return view(connection, row, state, x_token)
+
+
 @app.post('/api/community/{bid}/vote')
 def vote(bid:str,body:Vote,x_token:Optional[str]=Header(None)):
     voter=auth(x_token)
     with connect() as c:
         c.execute('BEGIN IMMEDIATE');r,s=load(c,bid);m=current(s)
-        if not m or m['id'] != body.match or body.ballot != (2 if m.get('revote') else 1):
+        if not m or m['id'] != body.match or body.ballot != (2 if m.get('revote') else 1) or body.revision != m.get('revision', 0):
             raise HTTPException(409, 'Это голосование уже закрыто. Обновите матч.')
         c.execute('INSERT INTO votes VALUES(?,?,?,?) ON CONFLICT(battle,match,voter) DO UPDATE SET score=excluded.score',(bid,body.match,voter,body.score));return view(c,r,s,x_token)
 @app.post('/api/community/{bid}/close')
@@ -221,7 +285,7 @@ def close(bid:str,body:Close,x_token:Optional[str]=Header(None)):
         c.execute('BEGIN IMMEDIATE');r,s=load(c,bid)
         if not secrets.compare_digest(owner,r['owner']):raise HTTPException(403,'Только организатор')
         m=current(s)
-        if not m or m['id'] != body.match or body.ballot != (2 if m.get('revote') else 1):
+        if not m or m['id'] != body.match or body.ballot != (2 if m.get('revote') else 1) or body.revision != m.get('revision', 0):
             raise HTTPException(409, 'Это голосование уже закрыто. Обновите матч.')
         v=c.execute('SELECT count(*),sum(score) FROM votes WHERE battle=? AND match=?',(bid,m['id'])).fetchone();count,total=v
         if count<s['minimum']:raise HTTPException(409,'Недостаточно голосов')
@@ -235,7 +299,7 @@ def close(bid:str,body:Close,x_token:Optional[str]=Header(None)):
             ids=rr['byes']+[x.get('tieWinner') or (x['a'] if x['score']>50 else x['b']) for x in rr['matches']]
             if len(ids)==1:s['champion']=ids[0]
             else:
-                mp={t['id']:t for t in s['tracks']};s['rounds'].append(round_for([mp[i] for i in ids],rr['capacity']//2,s['adaptive'],s['seed'],len(s['rounds'])))
+                mp={t['id']:t for t in all_tracks(s)};s['rounds'].append(round_for([mp[i] for i in ids],rr['capacity']//2,s['adaptive'],s['seed'],len(s['rounds'])))
         c.execute('UPDATE battles SET state=? WHERE id=?',(json.dumps(s,ensure_ascii=False),bid));return view(c,r,s,x_token)
 STATIC_DIR = ROOT / 'static'
 

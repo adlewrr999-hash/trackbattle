@@ -104,3 +104,43 @@ def test_frontend_versions_assets_by_content():
             assert static.content == content
             assert static.headers['cache-control'] == 'no-cache'
             assert client.get('/' + path, headers={'If-None-Match': static.headers['etag']}).status_code == 304
+
+
+def test_community_track_replacement_is_first_round_only_and_invalidates_old_ballot():
+    tracks = [
+        {'id': str(i), 'title': f'Track {i}', 'artist': f'Artist {i % 2}', 'artistIds': [str(i % 2)]}
+        for i in range(4)
+    ]
+    reserves = [
+        {'id': str(i), 'title': f'Reserve {i}', 'artist': f'Artist {i % 2}', 'artistIds': [str(i % 2)]}
+        for i in range(4, 8)
+    ]
+    created = client.post('/api/community', json={
+        'name': 'Replacement', 'slots': 4, 'tracks': tracks, 'reserves': reserves,
+    }, headers=owner)
+    url = '/api/community/' + created.json()['id']
+    initial = client.get(url, headers=owner).json()
+    assert 'reserves' not in initial
+    first = initial['rounds'][0]['matches'][0]
+    artist_id = next(track['artistIds'][0] for track in tracks if track['id'] == first['a'])
+    change = {'match': first['id'], 'side': 'a'}
+    assert client.post(url + '/replace-track', json=change, headers=guest).status_code == 403
+    response = client.post(url + '/replace-track', json=change, headers=owner)
+    assert response.status_code == 200
+    state = response.json()
+    replaced = state['rounds'][0]['matches'][0]
+    assert replaced['a'] == state['substitutes'][0]['id']
+    assert state['substitutes'][0]['artistIds'] == [artist_id]
+    assert len(state['tracks']) == 4
+    ballot = {'match': first['id'], 'score': 70}
+    assert client.post(url + '/vote', json=ballot, headers=owner).status_code == 409
+    ballot['revision'] = replaced['revision']
+    assert client.post(url + '/vote', json=ballot, headers=owner).status_code == 200
+    assert client.post(url + '/replace-track', json={**change, 'revision': ballot['revision']}, headers=owner).status_code == 409
+    assert client.post(url + '/close', json=ballot, headers=owner).status_code == 200
+    second = state['rounds'][0]['matches'][1]
+    assert client.post(url + '/vote', json={'match': second['id'], 'score': 70}, headers=owner).status_code == 200
+    after = client.post(url + '/close', json={'match': second['id']}, headers=owner).json()
+    final = after['rounds'][1]['matches'][0]
+    assert replaced['a'] in (final['a'], final['b'])
+    assert client.post(url + '/replace-track', json={'match': final['id'], 'side': 'a'}, headers=owner).status_code == 409

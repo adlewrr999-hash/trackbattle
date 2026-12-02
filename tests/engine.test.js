@@ -25,3 +25,26 @@ let t=E.create(Array.from({length:438},(_,i)=>track(i,i%3)),512,true,'Incomplete
     assert.ok(restored.champion);
 }
 console.log('Saved state, same-winner edit, and changed-winner redraw: PASS');
+
+{
+    const original = Array.from({length: 4}, (_, i) => track(i, i % 2));
+    const reserves = [track(4, 0), track(5, 1)];
+    const battle = E.create(original, 4, true, 'Substitutions');
+    E.advance(battle, 70);
+    const first = {...battle.rounds[0].matches[0]};
+    const activeMatch = battle.rounds[0].matches[1];
+    const artist = original.find(t => t.id === activeMatch.a).artistIds[0];
+    battle.reserves = reserves;
+    const substitute = E.replaceTrack(battle, 'a', reserves, () => 0);
+    assert.deepEqual(substitute.artistIds, [artist]);
+    assert.deepEqual(battle.rounds[0].matches[0], first);
+    assert.throws(() => E.replaceTrack(battle, 'a'), /нет свободных треков/);
+    const restored = JSON.parse(JSON.stringify(battle));
+    E.advance(restored, 70);
+    assert.ok(restored.rounds[1].matches.some(m => [m.a, m.b].includes(substitute.id)));
+    assert.throws(() => E.replaceTrack(restored, 'a'), /нельзя заменить/);
+    E.advance(restored, 70);
+    assert.ok(restored.champion);
+    assert.equal(restored.tracks.length, 4);
+}
+console.log('First-round replacement uses a same-artist reserve and preserves earlier results: PASS');

@@ -29,13 +29,39 @@ function validateScore(score) {
     }
 }
 
+function allTracks(t) {
+    return [...t.tracks, ...(t.substitutes ?? [])];
+}
+
+function replaceTrack(t, side, reserves = t.reserves ?? [], random = Math.random) {
+    const round = t.rounds.at(-1);
+    const match = round.matches.find(item => item.score === null);
+    if (round.number !== 1 || !match || t.champion || t.community || !['a', 'b'].includes(side)) {
+        throw Error('Этот трек нельзя заменить.');
+    }
+    const tracks = allTracks(t);
+    const previous = tracks.find(track => track.id === match[side]);
+    const opponent = tracks.find(track => track.id === match[side === 'a' ? 'b' : 'a']);
+    const artist = previous.artistIds[0];
+    const used = new Set(tracks.map(track => track.id));
+    const candidates = reserves.filter(track => artist && track.artistIds[0] === artist && !used.has(track.id));
+    if (!candidates.length) throw Error('У этого исполнителя нет свободных треков для замены.');
+    const replacement = candidates[Math.floor(random() * candidates.length)];
+    round.internal += Number(conflict(replacement, opponent)) - Number(conflict(previous, opponent));
+    round.replaced = true;
+    match[side] = replacement.id;
+    (t.substitutes ??= []).push(replacement);
+    t.updated = Date.now();
+    return replacement;
+}
+
 function finishRound(t, round) {
     if (round.matches.some(match => match.score === null)) return;
     const ids = [...round.byes, ...round.matches.map(match => match.score > 50 ? match.a : match.b)];
     if (ids.length === 1) {
         t.champion = ids[0];
     } else {
-        const tracks = new Map(t.tracks.map(track => [track.id, track]));
+        const tracks = new Map(allTracks(t).map(track => [track.id, track]));
         t.rounds.push(makeRound(ids.map(id => tracks.get(id)), round.capacity / 2, t.adaptive, t.seed, t.rounds.length));
     }
 }
@@ -67,5 +93,5 @@ function editResult(t, roundIndex, matchId, score) {
     return t;
 }
 function undo(t){if(!t.rounds.some(r=>r.matches.some(m=>m.score!==null)))return t;t.champion=null;while(t.rounds.length>1&&!t.rounds.at(-1).matches.some(m=>m.score!==null))t.rounds.pop();let m=t.rounds.at(-1).matches.filter(x=>x.score!==null).at(-1);if(m)m.score=null;t.updated=Date.now();return t;}
-root.TB={rng,shuffle,nextPower,conflict,blossom,pairRound,makeRound,create,advance,editResult,undo};if(typeof module!=='undefined')module.exports=root.TB;
+root.TB={rng,shuffle,nextPower,conflict,blossom,pairRound,makeRound,create,advance,editResult,undo,allTracks,replaceTrack};if(typeof module!=='undefined')module.exports=root.TB;
 })(globalThis);
