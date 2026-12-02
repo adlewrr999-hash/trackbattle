@@ -8,6 +8,7 @@ from yandex_music import artist_page_name, collection_artists, public_page
 from urllib.parse import urlencode
 import networkx as nx
 from fastapi import FastAPI, HTTPException, Header, Query
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from typing import Optional
@@ -236,4 +237,24 @@ def close(bid:str,body:Close,x_token:Optional[str]=Header(None)):
             else:
                 mp={t['id']:t for t in s['tracks']};s['rounds'].append(round_for([mp[i] for i in ids],rr['capacity']//2,s['adaptive'],s['seed'],len(s['rounds'])))
         c.execute('UPDATE battles SET state=? WHERE id=?',(json.dumps(s,ensure_ascii=False),bid));return view(c,r,s,x_token)
-app.mount('/',StaticFiles(directory=ROOT/'static',html=True),name='static')
+STATIC_DIR = ROOT / 'static'
+
+
+@app.api_route('/', methods=['GET', 'HEAD'], include_in_schema=False)
+@app.api_route('/index.html', methods=['GET', 'HEAD'], include_in_schema=False)
+def frontend():
+    html = (STATIC_DIR / 'index.html').read_text(encoding='utf-8')
+    for asset in ('style.css', 'engine.js', 'app.js'):
+        digest = hashlib.sha256((STATIC_DIR / asset).read_bytes()).hexdigest()[:16]
+        html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
+    return HTMLResponse(html, headers={'Cache-Control': 'no-cache'})
+
+
+class FrontendFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers['Cache-Control'] = 'no-cache'
+        return response
+
+
+app.mount('/', FrontendFiles(directory=STATIC_DIR, html=True), name='static')

@@ -84,3 +84,23 @@ def test_catalog_falls_back_to_smaller_page():
     assert result.status_code == 200
     assert result.json()['total'] == 49
     assert [(call.args[1]['offset'], call.args[1]['limit']) for call in upstream.call_args_list] == [(25, 100), (25, 25)]
+
+
+def test_frontend_versions_assets_by_content():
+    import hashlib
+
+    from server import STATIC_DIR
+
+    for url in ('/', '/index.html'):
+        response = client.get(url)
+        assert response.status_code == 200
+        assert response.headers['cache-control'] == 'no-cache'
+        for asset in ('style.css', 'engine.js', 'app.js'):
+            content = (STATIC_DIR / asset).read_bytes()
+            digest = hashlib.sha256(content).hexdigest()[:16]
+            path = f'{asset}?v={digest}'
+            assert f'"{path}"' in response.text
+            static = client.get('/' + path)
+            assert static.content == content
+            assert static.headers['cache-control'] == 'no-cache'
+            assert client.get('/' + path, headers={'If-None-Match': static.headers['etag']}).status_code == 304

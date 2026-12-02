@@ -168,3 +168,17 @@ body {
 }
 .collection-import:has([name="artist-name"]) { flex-wrap: wrap; }
 .collection-import [name="artist-name"] { flex: 1 0 100%; }
+
+.site-footer {
+    max-width: 1160px;
+    color: #b7aec9;
+    border-color: #ffffff19;
+}
+.site-footer > span:first-child {
+    color: #e7d9ff;
+    font-weight: 700;
+}
+.site-footer .footer-divider {
+    color: #c1a8ff;
+    margin-inline: 5px;
+}
