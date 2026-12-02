@@ -1,14 +1,33 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>TrackBattle — Every track. One winner.</title><link rel="stylesheet" href="style.css"></head><body><header class="site-header">
-<a class="brand" href="#home"><span class="brand-mark" aria-hidden="true">♪</span>Track<span>Battle</span></a>
-<nav aria-label="Разделы TrackBattle">
-<button data-page="home">Создать</button>
-<button data-page="saved">Мои турниры</button>
-<button data-page="archive">История</button>
-<button data-page="community">Сообщество</button>
-</nav>
-</header>
-<main id="app"></main>
-<footer class="site-footer">
-<span>TrackBattle</span>
-<span>Музыкальные метаданные <span class="footer-divider" aria-hidden="true">·</span> MusicBrainz, Яндекс Музыка и Genius</span>
-</footer><div id="toast" role="status"></div><script src="engine.js"></script><script src="app.js"></script></body></html>
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#131016">
+    <title>TrackBattle — Every track. One winner.</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="studio">
+    <header class="site-header">
+        <a class="brand" href="#home" aria-label="TrackBattle — главная"><span class="brand-mark" aria-hidden="true">♫</span></a>
+        <nav aria-label="Разделы TrackBattle">
+            <button data-page="home"><span class="nav-icon" aria-hidden="true">⌂</span><span>Создать</span></button>
+            <button data-page="saved"><span class="nav-icon" aria-hidden="true">▤</span><span>Мои турниры</span></button>
+            <button data-page="archive"><span class="nav-icon" aria-hidden="true">⑂</span><span>История</span></button>
+            <button data-page="community"><span class="nav-icon" aria-hidden="true">◎</span><span>Сообщество</span></button>
+        </nav>
+    </header>
+    <div class="workspace-content">
+        <main id="app"></main>
+        <footer class="site-footer">
+            <span>TrackBattle</span>
+            <span>MusicBrainz <span class="footer-divider" aria-hidden="true">·</span> Яндекс Музыка <span class="footer-divider" aria-hidden="true">·</span> Genius</span>
+        </footer>
+    </div>
+</div>
+<div id="toast" role="status"></div>
+<script src="engine.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
