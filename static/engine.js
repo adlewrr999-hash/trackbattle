@@ -23,7 +23,49 @@ let leftovers=[];for(let i=0;i<n;i++){if(m[i]>=n)byes.push(t[i]);else if(m[i]===
 pairs=shuffle(pairs,r).map(p=>r()<.5?p:p.slice().reverse());return {pairs,byes,internal:pairs.filter(p=>conflict(...p)).length};}
 function makeRound(tracks,capacity,adaptive,seed,index){let p=pairRound(tracks,capacity,adaptive,(seed+Math.imul(index+1,2654435761))>>>0);return {number:index+1,capacity:Math.min(capacity,nextPower(tracks.length)),byes:p.byes.map(t=>t.id),internal:p.internal,matches:p.pairs.map((a,i)=>({id:`${index+1}-${i+1}`,a:a[0].id,b:a[1].id,score:null}))};}
 function create(tracks,slots,adaptive,name){if(tracks.length<2||tracks.length>slots||tracks.length>1024)throw Error('Неверное количество участников');let seed=(Math.random()*4294967296)>>>0;return {id:globalThis.crypto?.randomUUID?.()||String(Date.now()),name,tracks,slots,adaptive,seed,rounds:[makeRound(tracks,slots,adaptive,seed,0)],champion:null,updated:Date.now()};}
-function advance(t,score){if(!Number.isInteger(score)||score<0||score>100||score===50)throw Error('Выберите победителя');let r=t.rounds.at(-1),m=r.matches.find(x=>x.score===null);if(!m||t.champion)throw Error('Нет открытых матчей');m.score=score;if(r.matches.every(x=>x.score!==null)){let ids=[...r.byes,...r.matches.map(x=>x.score>50?x.a:x.b)];if(ids.length===1)t.champion=ids[0];else{let map=new Map(t.tracks.map(x=>[x.id,x]));t.rounds.push(makeRound(ids.map(x=>map.get(x)),r.capacity/2,t.adaptive,t.seed,t.rounds.length));}}t.updated=Date.now();return t;}
+function validateScore(score) {
+    if (!Number.isInteger(score) || score < 0 || score > 100 || score === 50) {
+        throw Error('Выберите победителя');
+    }
+}
+
+function finishRound(t, round) {
+    if (round.matches.some(match => match.score === null)) return;
+    const ids = [...round.byes, ...round.matches.map(match => match.score > 50 ? match.a : match.b)];
+    if (ids.length === 1) {
+        t.champion = ids[0];
+    } else {
+        const tracks = new Map(t.tracks.map(track => [track.id, track]));
+        t.rounds.push(makeRound(ids.map(id => tracks.get(id)), round.capacity / 2, t.adaptive, t.seed, t.rounds.length));
+    }
+}
+
+function advance(t, score) {
+    validateScore(score);
+    const round = t.rounds.at(-1);
+    const match = round.matches.find(match => match.score === null);
+    if (!match || t.champion) throw Error('Нет открытых матчей');
+    match.score = score;
+    finishRound(t, round);
+    t.updated = Date.now();
+    return t;
+}
+
+function editResult(t, roundIndex, matchId, score) {
+    validateScore(score);
+    const round = t.rounds[roundIndex];
+    const match = round?.matches.find(match => match.id === matchId);
+    if (t.community || !match || match.score === null) throw Error('Результат недоступен для изменения');
+    const changedWinner = (match.score > 50) !== (score > 50);
+    match.score = score;
+    if (changedWinner) {
+        t.rounds.splice(roundIndex + 1);
+        t.champion = null;
+        finishRound(t, round);
+    }
+    t.updated = Date.now();
+    return t;
+}
 function undo(t){if(!t.rounds.some(r=>r.matches.some(m=>m.score!==null)))return t;t.champion=null;while(t.rounds.length>1&&!t.rounds.at(-1).matches.some(m=>m.score!==null))t.rounds.pop();let m=t.rounds.at(-1).matches.filter(x=>x.score!==null).at(-1);if(m)m.score=null;t.updated=Date.now();return t;}
-root.TB={rng,shuffle,nextPower,conflict,blossom,pairRound,makeRound,create,advance,undo};if(typeof module!=='undefined')module.exports=root.TB;
+root.TB={rng,shuffle,nextPower,conflict,blossom,pairRound,makeRound,create,advance,editResult,undo};if(typeof module!=='undefined')module.exports=root.TB;
 })(globalThis);

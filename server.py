@@ -1,8 +1,8 @@
 """Local-first TrackBattle API. Only permitted MusicBrainz metadata; no streaming."""
 from pathlib import Path
-import os, time, threading, uuid, json, sqlite3, secrets, hashlib, random
-from urllib.parse import quote
-import requests
+import os, time, uuid, json, sqlite3, secrets, hashlib, random
+from contextlib import contextmanager, closing
+from catalog import mb, recording
 import networkx as nx
 from fastapi import FastAPI, HTTPException, Header, Query
 from fastapi.staticfiles import StaticFiles
@@ -11,61 +11,60 @@ from typing import Optional
 ROOT=Path(__file__).parent
 DB=Path(os.environ.get('TRACKBATTLE_DB',str(ROOT/'trackbattle.sqlite3')))
 app=FastAPI(title='TrackBattle',version='0.1.0')
-lock=threading.Lock(); last=0.; cache={}
-
-def mb(kind,params):
-    global last
-    key=(kind,tuple(sorted(params.items())))
-    with lock:
-        hit=cache.get(key)
-        if hit and time.monotonic()-hit[0]<3600:return hit[1]
-        time.sleep(max(0,1.1-(time.monotonic()-last)))
-        try:
-            r=requests.get('https://musicbrainz.org/ws/2/'+kind,params={**params,'fmt':'json'},headers={'User-Agent':'TrackBattle/0.1 (local personal music catalog; '+os.environ.get('MB_CONTACT','contact not configured')+')'},timeout=15)
-            if r.status_code!=200:raise HTTPException(503,f'MusicBrainz: HTTP {r.status_code}. Повторите позже.')
-            data=r.json()
-        except (requests.RequestException,ValueError) as e:raise HTTPException(503,'MusicBrainz недоступен. Повторите позже или добавьте треки вручную.') from e
-        finally:last=time.monotonic()
-        if len(cache)>600:cache.pop(next(iter(cache)))
-        cache[key]=(time.monotonic(),data);return data
-
 @app.get('/api/health')
 def health():return {'ok':True,'provider':'MusicBrainz'}
 @app.get('/api/artists')
 def artists(q:str=Query(min_length=1,max_length=150),offset:int=Query(0,ge=0,le=10000)):
+    q = q.strip()
+    if not q:
+        return {'total': 0, 'artists': []}
     # Quote literal terms to prevent accidental Lucene syntax.
     term=q.replace('\\','\\\\').replace('"','\\"')
     d=mb('artist',{'query':f'artist:"{term}" OR alias:"{term}"','limit':25,'offset':offset})
-    return {'total':d.get('count',0),'artists':[{'id':a['id'],'name':a['name'],'detail':' · '.join(str(x) for x in [a.get('disambiguation'),a.get('type'),a.get('country'),a.get('life-span',{}).get('begin')] if x)} for a in d.get('artists',[])]}
-
-def recording(r,aid):
-    credits=r.get('artist-credit',[]); releases=r.get('releases',[])
-    ids=[c['artist']['id'] for c in credits if c.get('artist',{}).get('id')]; names=[c.get('name') or c.get('artist',{}).get('name','') for c in credits]
-    dates=sorted(x['date'] for x in releases if x.get('date')); date=r.get('first-release-date') or (dates[0] if dates else '')
-    types=[]
-    for rel in releases:
-        group=rel.get('release-group',{}); types += [group.get('primary-type',''),*group.get('secondary-types',[])]
-    label=(r.get('title','')+' '+r.get('disambiguation','')).lower()
-    category='live' if 'Live' in types or '(live' in label else 'remix' if 'Remix' in types or 'remix' in label else 'demo' if 'demo' in label else 'instrumental' if 'instrumental' in label else 'single' if 'Single' in types and 'Album' not in types else 'ep' if 'EP' in types and 'Album' not in types else 'album' if 'Album' in types else 'other'
-    release=min(releases,key=lambda x:x.get('date') or '9999') if releases else {}
-    return {'id':r['id'],'title':r['title'],'artist':''.join((c.get('name') or c.get('artist',{}).get('name',''))+c.get('joinphrase','') for c in credits) or 'Неизвестный исполнитель','artistIds':ids or [aid],'sourceArtists':[aid],'date':date,'album':release.get('title',''),'category':category,'length':r.get('length'),'isrcs':r.get('isrcs',[]),'source':'MusicBrainz','url':'https://musicbrainz.org/recording/'+r['id'],'evidence':r.get('disambiguation','')}
+    return {'total':d.get('count',0),'artists':[{'id':a['id'],'name':a['name'],'source':'MusicBrainz','detail':' · '.join(str(x) for x in [a.get('disambiguation'),a.get('type'),a.get('country'),a.get('life-span',{}).get('begin')] if x)} for a in d.get('artists',[])]}
 
 @app.get('/api/artists/{artist_id}/tracks')
 def tracks(artist_id:uuid.UUID,offset:int=Query(0,ge=0,le=1000000)):
-    aid=str(artist_id);d=mb('recording',{'query':'arid:'+aid,'limit':100,'offset':offset})
-    return {'total':d.get('count',0),'tracks':[recording(r,aid) for r in d.get('recordings',[])]}
+    aid = str(artist_id)
+    data = mb('recording', {
+        'query': 'arid:' + aid,
+        'limit': 100, 'offset': offset,
+    })
+    return {
+        'total': data.get('count', 0),
+        'tracks': [recording(item, aid) for item in data.get('recordings', [])],
+    }
+
 
 @app.get('/api/artists/{artist_id}/archive')
 def archive(artist_id:uuid.UUID,offset:int=Query(0,ge=0,le=1000000)):
-    aid=str(artist_id);d=mb('recording',{'query':f'arid:{aid} AND (recording:demo OR recording:unreleased OR recording:snippet OR comment:demo OR comment:unreleased)','limit':100,'offset':offset})
-    out=[]
-    for r in d.get('recordings',[]):
-        t=recording(r,aid);t['category']='demo' if 'demo' in (t['title']+' '+t['evidence']).lower() else 'unconfirmed';t['confidence']='Кандидат: статус выпуска не проверен';out.append(t)
-    return {'total':d.get('count',0),'tracks':out,'notice':'Поиск кандидатов MusicBrainz по названию/комментарию; это не подтверждение удаления или невыпуска.'}
+    aid = str(artist_id)
+    terms = ('demo', 'unreleased', 'snippet', 'alternate', 'exclusive', 'deleted')
+    filters = ' OR '.join(f'{field}:{term}' for field in ('recording', 'comment') for term in terms)
+    data = mb('recording', {'query': f'arid:{aid} AND ({filters})', 'limit': 100, 'offset': offset})
+    candidates = []
+    for item in data.get('recordings', []):
+        track = recording(item, aid)
+        label = f"{track['title']} {track['evidence']}".casefold()
+        track['category'] = next((term for term in ('demo', 'snippet', 'alternate', 'exclusive')
+                                  if term in label), 'unconfirmed')
+        track['confidence'] = 'Кандидат: статус выпуска не проверен'
+        candidates.append(track)
+    return {
+        'total': data.get('count', 0),
+        'tracks': candidates,
+        'notice': 'Кандидаты MusicBrainz по названию и комментарию. Статус выпуска не подтверждён.',
+    }
 
 # Local server community: capability tokens, SQLite transactions, no account system yet.
+@contextmanager
 def connect():
-    c=sqlite3.connect(DB,timeout=15);c.row_factory=sqlite3.Row;return c
+    with closing(sqlite3.connect(DB, timeout=15)) as connection, connection:
+        connection.row_factory = sqlite3.Row
+        yield connection
+
+
+DB.parent.mkdir(parents=True, exist_ok=True)
 with connect() as c:
     c.execute('CREATE TABLE IF NOT EXISTS battles(id TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL, public INTEGER NOT NULL)')
     c.execute('CREATE TABLE IF NOT EXISTS votes(battle TEXT, match TEXT, voter TEXT, score INTEGER, PRIMARY KEY(battle,match,voter))')
@@ -76,11 +75,17 @@ def auth(t):
     return token_hash(t)
 class Track(BaseModel):
     id:str=Field(min_length=1,max_length=150);title:str=Field(min_length=1,max_length=500);artist:str=Field(min_length=1,max_length=500);artistIds:list[str]=Field(max_length=100);sourceArtists:list[str]=Field(default_factory=list,max_length=100);date:str=Field('',max_length=40);album:str=Field('',max_length=500);category:str=Field('other',max_length=50);source:str=Field('',max_length=80);url:str=Field('',max_length=2000);evidence:str=Field('',max_length=1000)
+    confidence: str = Field('', max_length=150)
+    aliases: str = Field('', max_length=500)
+    length: int | None = Field(default=None, ge=0)
 class BattleIn(BaseModel):
     name:str=Field(min_length=1,max_length=120);tracks:list[Track]=Field(min_length=2,max_length=1024);slots:int;adaptive:bool=True;public:bool=False;minimum:int=Field(1,ge=1,le=100000)
 class Vote(BaseModel):
-    score:int=Field(ge=0,le=100);match:str=Field(max_length=30)
-class Close(BaseModel):match:str=Field(max_length=30)
+    score:int=Field(ge=0,le=100,strict=True);match:str=Field(max_length=30)
+    ballot: int = Field(default=1, ge=1, le=2)
+class Close(BaseModel):
+    match: str = Field(max_length=30)
+    ballot: int = Field(default=1, ge=1, le=2)
 
 def next_power(n):return 1<<(max(2,n)-1).bit_length()
 def round_for(ts,cap,adaptive,seed,index):
@@ -135,7 +140,8 @@ def vote(bid:str,body:Vote,x_token:Optional[str]=Header(None)):
     voter=auth(x_token)
     with connect() as c:
         c.execute('BEGIN IMMEDIATE');r,s=load(c,bid);m=current(s)
-        if not m or m['id']!=body.match:raise HTTPException(409,'Матч уже закрыт')
+        if not m or m['id'] != body.match or body.ballot != (2 if m.get('revote') else 1):
+            raise HTTPException(409, 'Это голосование уже закрыто. Обновите матч.')
         c.execute('INSERT INTO votes VALUES(?,?,?,?) ON CONFLICT(battle,match,voter) DO UPDATE SET score=excluded.score',(bid,body.match,voter,body.score));return view(c,r,s,x_token)
 @app.post('/api/community/{bid}/close')
 def close(bid:str,body:Close,x_token:Optional[str]=Header(None)):
@@ -144,7 +150,8 @@ def close(bid:str,body:Close,x_token:Optional[str]=Header(None)):
         c.execute('BEGIN IMMEDIATE');r,s=load(c,bid)
         if not secrets.compare_digest(owner,r['owner']):raise HTTPException(403,'Только организатор')
         m=current(s)
-        if not m or m['id']!=body.match:raise HTTPException(409,'Матч уже закрыт')
+        if not m or m['id'] != body.match or body.ballot != (2 if m.get('revote') else 1):
+            raise HTTPException(409, 'Это голосование уже закрыто. Обновите матч.')
         v=c.execute('SELECT count(*),sum(score) FROM votes WHERE battle=? AND match=?',(bid,m['id'])).fetchone();count,total=v
         if count<s['minimum']:raise HTTPException(409,'Недостаточно голосов')
         if total==50*count:

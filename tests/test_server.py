@@ -25,3 +25,49 @@ def test_community():
         for token,score in [(owner,70),(guest,30),(guest,60)]:assert client.post(url+'/vote',json={'match':m,'score':score},headers=token).status_code==200
         state=client.post(url+'/close',json={'match':m},headers=owner).json();assert state['rounds'][int(m.split('-')[0])-1]['matches'][int(m.split('-')[1])-1]['score']==65
     assert state['champion']
+
+
+def test_discography_pagination_and_archive_labels():
+    artist = '12345678-1234-1234-1234-123456789012'
+    records = [
+        {'id': 'first', 'title': 'Unreleased?'},
+        {'id': 'second', 'title': 'Track (snippet)', 'releases': [
+            {'id': 'release', 'title': 'Compilation', 'date': '2024-06-01'},
+        ]},
+    ]
+    with patch.object(server, 'mb', return_value={'count': 102, 'recordings': records}) as upstream:
+        data = client.get(f'/api/artists/{artist}/tracks?offset=100').json()
+        upstream.assert_called_once_with('recording', {'query': 'arid:' + artist, 'limit': 100, 'offset': 100})
+        assert data['total'] == 102
+        assert data['tracks'][1]['releaseIds'] == ['release']
+
+        data = client.get(f'/api/artists/{artist}/archive').json()
+        assert [track['category'] for track in data['tracks']] == ['unconfirmed', 'snippet']
+        assert all(track['confidence'] for track in data['tracks'])
+
+
+def test_second_ballot_isolated_from_stale_requests():
+    tracks = [
+        {'id': str(i), 'title': f'Track {i}', 'artist': f'Artist {i}', 'artistIds': [str(i)]}
+        for i in range(2)
+    ]
+    response = client.post('/api/community', json={
+        'name': 'Tie test', 'tracks': tracks, 'slots': 4, 'minimum': 2,
+    }, headers=owner)
+    url = '/api/community/' + response.json()['id']
+    match = {'match': '1-1'}
+    assert client.post(url + '/close', json=match, headers=owner).status_code == 409
+    for headers in (owner, guest):
+        assert client.post(url + '/vote', json={**match, 'score': 50}, headers=headers).status_code == 200
+    response = client.post(url + '/close', json=match, headers=owner)
+    assert response.json()['rounds'][0]['matches'][0]['revote']
+    assert response.json()['voteCount'] == 0
+    assert client.post(url + '/vote', json={**match, 'score': 95}, headers=guest).status_code == 409
+    assert client.post(url + '/close', json=match, headers=owner).status_code == 409
+    ballot = {**match, 'ballot': 2}
+    for headers in (owner, guest):
+        assert client.post(url + '/vote', json={**ballot, 'score': 50}, headers=headers).status_code == 200
+    result = client.post(url + '/close', json=ballot, headers=owner).json()
+    assert result['champion'] in {'0', '1'}
+    assert result['rounds'][0]['matches'][0]['score'] == 50
+    assert result['rounds'][0]['matches'][0]['tieWinner'] == result['champion']
