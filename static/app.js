@@ -510,18 +510,34 @@ async function restoreHistory(kind, id) {
 function archive() {
     const snapshots = get('tb-community-history', []);
     const known = new Set(snapshots.map(item => item.id));
-    const entries = [...get('tb-saved', []), ...snapshots].sort((a,b) => (b.updated ?? 0) - (a.updated ?? 0));
-    const older = get('tb-community', []).filter(id => !known.has(id));
+    const removed = new Set(get('tb-history-removed', []));
+    const historyKey = item => (item.community ? 'community:' : 'local:') + item.id;
+    const entries = [...get('tb-saved', []), ...snapshots]
+        .filter(item => !removed.has(historyKey(item)))
+        .sort((a,b) => (b.updated ?? 0) - (a.updated ?? 0));
+    const older = get('tb-community', []).filter(id => !known.has(id) && !removed.has('community:' + id));
+    const removeButton = key => `<button class="danger" data-remove-history="${esc(key)}">Удалить из истории</button>`;
     app.innerHTML = `<section class="archive-head"><h1>История турниров</h1><p class="muted">Счёт и сетка сохраняются в этом браузере.</p></section>
         <div class="archive-grid">${entries.map((item,index)=>`<article class="panel archive-card">
             <small>${item.community?'Коллективный':'Личный'} · ${item.champion?'Завершён':'В процессе'}</small>
             <h2>${esc(item.name)}</h2>
             <p class="muted">${progress(item)} из ${item.tracks.length-1} матчей</p>
-            <button data-archive="${index}">Открыть сетку →</button>
-        </article>`).join('')}${older.map((id,index)=>`<article class="panel archive-card"><h2>Коллективный турнир</h2><button data-older="${index}">Загрузить историю →</button></article>`).join('')}
-        ${!entries.length&&!older.length?'<div class="empty">История появится после создания турнира.</div>':''}</div>`;
+            <div class="actions"><button data-archive="${index}">Открыть сетку →</button>${removeButton(historyKey(item))}</div>
+        </article>`).join('')}${older.map((id,index)=>`<article class="panel archive-card"><h2>Коллективный турнир</h2><div class="actions"><button data-older="${index}">Загрузить историю →</button>${removeButton('community:' + id)}</div></article>`).join('')}
+        ${!entries.length&&!older.length?'<div class="empty">В истории пока нет турниров.</div>':''}</div>`;
     app.querySelectorAll('[data-archive]').forEach(button => button.onclick = () => openHistory(entries[Number(button.dataset.archive)]));
     app.querySelectorAll('[data-older]').forEach(button => button.onclick = () => restoreHistory('community', older[Number(button.dataset.older)]));
+    app.querySelectorAll('[data-remove-history]').forEach(button => button.onclick = () => {
+        if (!confirm('Удалить запись из истории? Турнир останется в «Моих турнирах».')) return;
+        const saved = new Set(get('tb-history-removed', []));
+        saved.add(button.dataset.removeHistory);
+        if (put('tb-history-removed', [...saved])) {
+            archive();
+            const next = app.querySelector('[data-archive], [data-older]') ?? document.querySelector('[data-page="archive"]');
+            next?.focus();
+            toast('Запись удалена из истории');
+        }
+    });
 }
 
 function exportHistory(tournament) {

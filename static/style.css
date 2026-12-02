@@ -542,3 +542,5 @@ body {
 @media (max-width: 640px) {
     .studio { background: #0e0c10; }
 }
+
+.archive-card button.danger { color: #ffb9c9; }
