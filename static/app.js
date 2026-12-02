@@ -286,7 +286,7 @@ function yandexTrack(url) {
     try {
         const parsed = new URL(url);
         if (parsed.protocol !== 'https:' || !['music.yandex.ru','music.yandex.com'].includes(parsed.hostname)) return null;
-        const match = parsed.pathname.match(/^\/(?:iframe\/)?album\/(\d+)\/track\/(\d+)\/?$/);
+        const match = parsed.pathname.match(/^\/album\/(\d+)\/track\/(\d+)\/?$/);
         if (match) return {album:match[1], track:match[2]};
     } catch {}
     return null;
@@ -309,7 +309,7 @@ async function mountYandexPlayer(card, trackData) {
         }
         const iframe = document.createElement('iframe');
         iframe.title = 'Яндекс Музыка — ' + trackData.title;
-        iframe.src = `https://music.yandex.ru/iframe/album/${match.album}/track/${match.track}`;
+        iframe.src = `https://music.yandex.ru/iframe/track/${match.track}/${match.album}`;
         iframe.allow = 'autoplay';
         output.replaceChildren(iframe);
         const link = document.createElement('a');
