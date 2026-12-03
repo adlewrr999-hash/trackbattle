@@ -544,3 +544,5 @@ body {
 }
 
 .archive-card button.danger { color: #ffb9c9; }
+
+#load-status { white-space: pre-line; }

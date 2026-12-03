@@ -88,17 +88,26 @@ def artists(q:str=Query(min_length=1,max_length=150),offset:int=Query(0,ge=0,le=
     d=mb('artist',{'query':f'artist:"{term}" OR alias:"{term}"','limit':25,'offset':offset})
     return {'total':d.get('count',0),'artists':[{'id':a['id'],'name':a['name'],'source':'MusicBrainz','detail':' · '.join(str(x) for x in [a.get('disambiguation'),a.get('type'),a.get('country'),a.get('life-span',{}).get('begin')] if x)} for a in d.get('artists',[])]}
 
-@app.get('/api/artists/{artist_id}/tracks')
-def tracks(artist_id:uuid.UUID,offset:int=Query(0,ge=0,le=1000000)):
-    aid = str(artist_id)
-    params = {'query': 'arid:' + aid, 'limit': 100, 'offset': offset}
+def recording_page(query, offset):
+    params = {'query': query, 'limit': 100, 'offset': offset}
     try:
         data = mb('recording', params)
     except HTTPException as error:
         if error.status_code != 503:
             raise
-        # A smaller search page can succeed when a large one overloads MusicBrainz.
-        data = mb('recording', {**params, 'limit': 25})
+    else:
+        if data.get('recordings') or offset >= data.get('count', 0):
+            return data
+        # Some empty pages contradict the total reported by the search index.
+        smaller = mb('recording', {**params, 'limit': 25})
+        return smaller if smaller.get('recordings') else data
+    return mb('recording', {**params, 'limit': 25})
+
+
+@app.get('/api/artists/{artist_id}/tracks')
+def tracks(artist_id:uuid.UUID,offset:int=Query(0,ge=0,le=1000000)):
+    aid = str(artist_id)
+    data = recording_page('arid:' + aid, offset)
     return {
         'total': data.get('count', 0),
         'tracks': [recording(item, aid) for item in data.get('recordings', [])],
@@ -110,7 +119,7 @@ def archive(artist_id:uuid.UUID,offset:int=Query(0,ge=0,le=1000000)):
     aid = str(artist_id)
     terms = ('demo', 'unreleased', 'snippet', 'alternate', 'exclusive', 'deleted')
     filters = ' OR '.join(f'{field}:{term}' for field in ('recording', 'comment') for term in terms)
-    data = mb('recording', {'query': f'arid:{aid} AND ({filters})', 'limit': 100, 'offset': offset})
+    data = recording_page(f'arid:{aid} AND ({filters})', offset)
     candidates = []
     for item in data.get('recordings', []):
         track = recording(item, aid)

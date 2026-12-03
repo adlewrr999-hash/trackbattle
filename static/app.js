@@ -42,7 +42,7 @@ function render(){
         }
     });
     if(viewPage==='archive')archive();
-    else if(viewPage==='home')home();else if(viewPage==='preview')preview();else if(viewPage==='saved')saved();else if(viewPage==='community')community();else if(viewPage==='battle')battle();else if(viewPage==='history')history()}
+    else if(viewPage==='home')home();else if(viewPage==='preview')preview();else if(viewPage==='community')community();else if(viewPage==='battle')battle();else if(viewPage==='history')history()}
 function hero() {
     return `<section class="hero">
         <div class="hero-copy"><h2>Музыка<br>против музыки.</h2><p class="lead">Собери сетку и определи трек-победитель.</p>
@@ -239,10 +239,11 @@ async function loadCatalog(archive) {
     const errors = [];
     let records = 0;
     let duplicates = 0;
-    let completed = 0;
+    let checked = 0;
+    const incomplete = [];
     const categories = new Set();
     function progress() {
-        catalogStatus = `Исполнители: ${completed}/${artists.length} · релизы: ${releases.size} · записи: ${records} · дубликаты: ${duplicates}`;
+        catalogStatus = `Проверено артистов: ${checked}/${artists.length} · новых треков: ${records-duplicates} · повторов: ${duplicates} · релизов: ${releases.size}`;
         if (viewPage === 'home') $('#load-status').textContent = catalogStatus;
     }
 
@@ -271,17 +272,21 @@ async function loadCatalog(archive) {
                     }
                     offset += data.tracks.length;
                     progress();
-                    if (fromGenius) {
-                        if (!Number.isInteger(data.nextPage) || data.nextPage <= geniusPage) break;
-                        geniusPage = data.nextPage;
-                    } else if (offset >= data.total) break;
-                    if (!data.tracks.length) throw Error('Каталог вернул пустую страницу до конца списка.');
+                    const hasMore = fromGenius
+                        ? Number.isInteger(data.nextPage) && data.nextPage > geniusPage
+                        : offset < data.total;
+                    if (!hasMore) break;
+                    if (!data.tracks.length) {
+                        incomplete.push(artist.name + (offset ? ` (${offset} записей получено)` : ''));
+                        break;
+                    }
+                    if (fromGenius) geniusPage = data.nextPage;
                 }
-                completed++;
             } catch (error) {
                 if (error.name === 'AbortError') break;
                 errors.push(artist.name + ': ' + error.message);
             }
+            checked++;
             progress();
         }
     } finally {
@@ -291,7 +296,8 @@ async function loadCatalog(archive) {
             target.loaded ||= records > 0;
             if (archive) target.types = [...new Set([...target.types, ...categories])];
             catalogStatus += request.signal.aborted ? '. Загрузка прервана, полученные записи сохранены.' : '.';
-            if (errors.length) catalogStatus += ' ' + errors.join(' | ');
+            if (incomplete.length) catalogStatus += '\nИсточник не отдал весь список: ' + incomplete.join(', ') + '. Полученные треки можно использовать.';
+            if (errors.length) catalogStatus += '\nНе удалось закончить загрузку:\n' + errors.join('\n');
         } else {
             catalogStatus = '';
         }
@@ -458,7 +464,7 @@ async function replaceBattleTrack(tournament, match, side) {
 }
 
 function battle(){if(!active)return page('home');if(active.community)saveCommunityHistory(active);let t=active,done=progress(t),total=t.tracks.length-1,rr=t.rounds.at(-1),m=curMatch(t);const replaceable=rr.number===1&&(!t.community||(t.owner&&!t.voteCount&&!m?.revote));app.innerHTML=`<div class="arena"><div class="battle-head"><div class="eyebrow">${t.community?'КОЛЛЕКТИВНЫЙ':'ЛИЧНЫЙ'} ТУРНИР</div><h1>${esc(t.name)}</h1><div class="line"><small>Раунд ${rr.number} · ${rr.matches.length} матчей</small><small>${done} / ${total} сыграно</small></div><div class="progress"><i style="width:${100*done/total}%"></i></div><div class="actions" style="justify-content:center"><button id="history">История раундов</button><button id="exit">Сохранить и выйти</button>${t.community?'<button id="share">Ссылка для друзей</button>':''}${!t.community&&done?'<button id="undo">↶ Отменить результат</button>':''}</div></div>${t.champion?`<section class="panel final"><div class="trophy">♜</div><div class="eyebrow">ПОБЕДИТЕЛЬ ТУРНИРА</div><h1>${esc(track(t.champion).title)}</h1><h2>${esc(track(t.champion).artist)}</h2><p>${done} матчей · ${t.rounds.length} раундов</p><div class="actions" style="justify-content:center">${links(track(t.champion))}</div></section>${stats(t)}`:m?`<div class="versus">${card(track(m.a),false,replaceable)}${card(track(m.b),true,replaceable)}</div> ${t.adaptive&&E.conflict(track(m.a),track(m.b))?'<p class="notice">У треков общий исполнитель.'+(rr.replaced?' В раунде были замены.':' Жеребьёвка свела число таких пар к минимуму.')+'</p>':''}<section class="panel" style="margin-top:18px"><div class="score-display"><span id="left-score">${score}%</span><small>VS</small><span id="right-score">${100-score}%</span></div><div class="scorebar"><div id="score-fill" style="width:${score}%"></div></div><input id="score" type="range" min="0" max="100" step="1" value="${score}" aria-label="Процент первой композиции"><div class="quick">${[0,10,20,30,40,45,49,50,51,55,60,70,80,90,100].map(v=>`<button data-score="${v}">${v}:${100-v}</button>`).join('')}</div><p style="text-align:center" id="score-text"></p>${m.revote?'<div class="notice">Ничья: повторное голосование. При второй ничьей победителя определит жеребьёвка.</div>':''}${t.community?`<div class="notice">Голосов: ${t.voteCount||0} / минимум ${t.minimum}. ${t.myVote!==null&&t.myVote!==undefined?'Твой голос: '+t.myVote+':'+(100-t.myVote)+'. Его можно изменить.':''}</div>`:''}<button class="primary wide" id="confirm">${t.community?'Отправить голос':'Подтвердить результат →'}</button>${t.community&&t.owner?`<button class="wide" id="close-match" style="margin-top:9px" ${(t.voteCount||0)<t.minimum?'disabled':''}>Закрыть голосование и определить победителя</button>`:''}</section><p class="muted" style="text-align:center">Встроенный плеер доступен, если у записи есть ссылка на трек Яндекс Музыки.</p>`:'<div class="notice">Матчей нет.</div>'}</div>`;
-$('#history').onclick=()=>openHistory(t);$('#exit').onclick=()=>page('saved');$('#undo')?.addEventListener('click',()=>{E.undo(t);score=50;saveLocal();battle()});$('#share')?.addEventListener('click',async()=>{let u=location.origin+location.pathname+'#community/'+t.id;try{await navigator.clipboard.writeText(u);toast('Ссылка скопирована')}catch{prompt('Ссылка для приглашения',u)}});
+$('#history').onclick=()=>openHistory(t);$('#exit').onclick=()=>page('archive');$('#undo')?.addEventListener('click',()=>{E.undo(t);score=50;saveLocal();battle()});$('#share')?.addEventListener('click',async()=>{let u=location.origin+location.pathname+'#community/'+t.id;try{await navigator.clipboard.writeText(u);toast('Ссылка скопирована')}catch{prompt('Ссылка для приглашения',u)}});
 if(m&&!t.champion){
 const cards=app.querySelectorAll('.track-card');
 bindTrackCard(cards[0],track(m.a));
@@ -522,13 +528,19 @@ function archive() {
             <small>${item.community?'Коллективный':'Личный'} · ${item.champion?'Завершён':'В процессе'}</small>
             <h2>${esc(item.name)}</h2>
             <p class="muted">${progress(item)} из ${item.tracks.length-1} матчей</p>
-            <div class="actions"><button data-archive="${index}">Открыть сетку →</button>${removeButton(historyKey(item))}</div>
-        </article>`).join('')}${older.map((id,index)=>`<article class="panel archive-card"><h2>Коллективный турнир</h2><div class="actions"><button data-older="${index}">Загрузить историю →</button>${removeButton('community:' + id)}</div></article>`).join('')}
+            <div class="actions"><button class="primary" data-resume="${index}">${item.champion?'Открыть итог':'Продолжить'}</button><button data-archive="${index}">Открыть сетку →</button>${removeButton(historyKey(item))}</div>
+        </article>`).join('')}${older.map((id,index)=>`<article class="panel archive-card"><h2>Коллективный турнир</h2><div class="actions"><button data-older-resume="${index}">Открыть турнир</button><button data-older="${index}">Открыть сетку →</button>${removeButton('community:' + id)}</div></article>`).join('')}
         ${!entries.length&&!older.length?'<div class="empty">В истории пока нет турниров.</div>':''}</div>`;
+    app.querySelectorAll('[data-resume]').forEach(button => button.onclick = () => {
+        const tournament = entries[Number(button.dataset.resume)];
+        if (tournament.community) openCommunity(tournament.id);
+        else openBattle(tournament);
+    });
+    app.querySelectorAll('[data-older-resume]').forEach(button => button.onclick = () => openCommunity(older[Number(button.dataset.older)]));
     app.querySelectorAll('[data-archive]').forEach(button => button.onclick = () => openHistory(entries[Number(button.dataset.archive)]));
     app.querySelectorAll('[data-older]').forEach(button => button.onclick = () => restoreHistory('community', older[Number(button.dataset.older)]));
     app.querySelectorAll('[data-remove-history]').forEach(button => button.onclick = () => {
-        if (!confirm('Удалить запись из истории? Турнир останется в «Моих турнирах».')) return;
+        if (!confirm('Убрать турнир из списка истории в этом браузере?')) return;
         const saved = new Set(get('tb-history-removed', []));
         saved.add(button.dataset.removeHistory);
         if (put('tb-history-removed', [...saved])) {
@@ -749,7 +761,6 @@ function editMatch(tournament, roundIndex, matchId) {
     update();
     dialog.showModal();
 }
-function saved(){let l=get('tb-saved',[]),c=get('tb-community',[]);app.innerHTML=`<header class="workspace-heading"><h1>Мои турниры</h1></header><section class="panel">${l.map((t,i)=>`<div class="saved-row"><div class="grow"><strong>${esc(t.name)}</strong><small style="display:block">${t.tracks.length} треков · ${progress(t)} / ${t.tracks.length-1} матчей ${t.champion?' · завершён':''}</small><div class="progress"><i style="width:${progress(t)/(t.tracks.length-1)*100}%"></i></div></div><button data-resume="${i}">Открыть</button></div>`).join('')||'<div class="empty">Личных сохранений пока нет</div>'}</section>${c.length?`<section class="panel"><h2>Коллективные турниры</h2>${c.map((x,i)=>`<div class="saved-row"><span>Турнир ${i+1} · ${esc(x.slice(0,8))}</span><button data-cresume="${i}">Открыть</button></div>`).join('')}</section>`:''}<button class="primary" id="new">+ Новый турнир</button>`;document.querySelectorAll('[data-resume]').forEach(b=>b.onclick=()=>openBattle(l[+b.dataset.resume]));document.querySelectorAll('[data-cresume]').forEach(b=>b.onclick=()=>openCommunity(c[+b.dataset.cresume]));$('#new').onclick=()=>{draft=defaults();page('home')}}
 async function community(){app.innerHTML=`<header class="workspace-heading"><h1>Сообщество</h1></header><section class="panel"><h2>Присоединиться по ссылке</h2><form class="search" id="join"><input placeholder="Ссылка или ID турнира" id="join-id" required><button>Открыть</button></form></section><section class="panel"><h2>Публичные турниры</h2><div id="public-list">Загрузка...</div></section>`;$('#join').onsubmit=e=>{e.preventDefault();let v=$('#join-id').value.trim().split('#community/').at(-1);openCommunity(v)};try{let list=await api('/api/community');if(viewPage!=='community')return;$('#public-list').innerHTML=list.map((t,i)=>`<div class="saved-row"><div class="grow"><strong>${esc(t.name)}</strong><small style="display:block">${t.count} треков · ${t.finished?'Завершён':'Идёт голосование'}</small></div><button data-join="${i}">Открыть</button></div>`).join('')||'<div class="empty">Пока нет публичных турниров</div>';document.querySelectorAll('[data-join]').forEach(b=>b.onclick=()=>openCommunity(list[+b.dataset.join].id))}catch(e){if($('#public-list'))$('#public-list').textContent=e.message}}
 for(let b of document.querySelectorAll('[data-page]'))b.onclick=()=>page(b.dataset.page);
 document.querySelector('.brand').onclick=e=>{e.preventDefault();page('home')};
@@ -764,8 +775,8 @@ function restoreRoute() {
         const id = route.slice(11);
         if (viewPage !== 'battle' || active?.id !== id) openCommunity(id);
     } else {
-        const name = route.slice(1);
-        const destination = name === 'battle' && active ? 'battle' : ['archive','saved','community','home','preview'].includes(name) ? name : 'home';
+        const name = route === '#saved' ? 'archive' : route.slice(1);
+        const destination = name === 'battle' && active ? 'battle' : ['archive','community','home','preview'].includes(name) ? name : 'home';
         if (viewPage !== destination || !app.firstElementChild) page(destination);
     }
 }

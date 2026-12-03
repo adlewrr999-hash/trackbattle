@@ -144,3 +144,15 @@ def test_community_track_replacement_is_first_round_only_and_invalidates_old_bal
     final = after['rounds'][1]['matches'][0]
     assert replaced['a'] in (final['a'], final['b'])
     assert client.post(url + '/replace-track', json={'match': final['id'], 'side': 'a'}, headers=owner).status_code == 409
+
+
+def test_catalog_retries_an_empty_page_with_more_reported_results():
+    artist = '12345678-1234-1234-1234-123456789012'
+    upstream_results = [
+        {'count': 200, 'recordings': []},
+        {'count': 200, 'recordings': [{'id': 'record', 'title': 'Track'}]},
+    ]
+    with patch.object(server, 'mb', side_effect=upstream_results) as upstream:
+        data = client.get(f'/api/artists/{artist}/tracks?offset=100').json()
+    assert [track['id'] for track in data['tracks']] == ['record']
+    assert [call.args[1]['limit'] for call in upstream.call_args_list] == [100, 25]
