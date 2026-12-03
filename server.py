@@ -3,12 +3,13 @@ from pathlib import Path
 import os, time, uuid, json, sqlite3, secrets, hashlib, random
 from contextlib import contextmanager, closing
 from catalog import mb, recording
-from genius_catalog import artist_tracks, search_artists
+from genius_catalog import artist_tracks, search_artists, song_links
 from yandex_music import artist_page_name, collection_artists, public_page
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urljoin, urlsplit
+import requests
 import networkx as nx
 from fastapi import FastAPI, HTTPException, Header, Query
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from typing import Literal, Optional
@@ -56,6 +57,58 @@ def yandex_tracks(
          'source': 'Яндекс Музыка', 'url': f'https://music.yandex.ru/album/{album}/track/{track_id}'}
         for track_id, (album, title) in items[offset:offset + 100]
     ]}
+
+
+@app.get('/api/genius/songs/{song_id}/links')
+def genius_song_links(song_id: int):
+    if song_id <= 0:
+        raise HTTPException(422, 'Некорректный идентификатор Genius.')
+    return {'urls': song_links(song_id)}
+
+
+IMAGE_TYPES = {'image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'}
+
+
+def cover_host(url):
+    try:
+        parts = urlsplit(url)
+        if parts.scheme == 'https' and parts.netloc == parts.hostname:
+            return parts.hostname
+    except ValueError:
+        pass
+    return None
+
+
+@app.get('/api/cover')
+def cover_image(url: str = Query(max_length=1000)):
+    # Only the catalog CDNs may be requested, including Archive redirects.
+    origin = cover_host(url)
+    if origin not in {'images.genius.com', 'coverartarchive.org'}:
+        raise HTTPException(422, 'Неизвестный источник обложки.')
+    try:
+        for _ in range(3):
+            with requests.get(url, allow_redirects=False, stream=True, timeout=(3, 5)) as image:
+                if image.is_redirect:
+                    url = urljoin(url, image.headers['Location'])
+                    host = cover_host(url)
+                    if host == origin or (origin == 'coverartarchive.org' and host and
+                                          (host == 'archive.org' or host.endswith('.archive.org'))):
+                        continue
+                    break
+                content_type = image.headers.get('Content-Type', '').split(';', 1)[0].lower()
+                if image.status_code != 200 or content_type not in IMAGE_TYPES:
+                    break
+                content = bytearray()
+                for chunk in image.iter_content(chunk_size=16384):
+                    content.extend(chunk)
+                    if len(content) > 2_000_000:
+                        raise HTTPException(502, 'Обложка слишком большая.')
+                return Response(bytes(content), media_type=content_type,
+                                headers={'Cache-Control': 'public, max-age=86400',
+                                         'X-Content-Type-Options': 'nosniff'})
+    except requests.RequestException:
+        pass
+    raise HTTPException(502, 'Обложка недоступна.')
 
 
 @app.get('/api/genius/search')
@@ -157,6 +210,8 @@ class Track(BaseModel):
     aliases: str = Field('', max_length=500)
     length: int | None = Field(default=None, ge=0)
     releaseIds: list[str] = Field(default_factory=list, max_length=100)
+    coverUrl: str = Field('', max_length=1000)
+    isCollaboration: bool = False
 
 class BattleIn(BaseModel):
     name:str=Field(min_length=1,max_length=120);tracks:list[Track]=Field(min_length=2,max_length=1024);slots:int;adaptive:bool=True;public:bool=False;minimum:int=Field(1,ge=1,le=100000)

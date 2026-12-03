@@ -61,5 +61,14 @@ def artist_tracks(artist_id, page):
             "artistIds": [f"genius-{artist['id']}" for artist in credits],
             "sourceArtists": [key], "date": str(date.get("year") or ""),
             "category": "other", "source": "Genius", "url": song.get("url") or "",
+            "coverUrl": song.get("song_art_image_thumbnail_url") or song.get("song_art_image_url") or "",
+            "isCollaboration": len({artist["id"] for artist in credits}) > 1,
         })
     return {"tracks": tracks, "nextPage": data.get("next_page")}
+
+
+
+def song_links(song_id):
+    song = genius(f"/songs/{song_id}")["song"]
+    return [item["url"] for item in song.get("media", [])
+            if item.get("provider") in {"youtube", "spotify"} and item.get("url")]

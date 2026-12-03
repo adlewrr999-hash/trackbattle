@@ -546,3 +546,79 @@ body {
 .archive-card button.danger { color: #ffb9c9; }
 
 #load-status { white-space: pre-line; }
+
+.solo-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 12px;
+    background: #261b30;
+    border: 1px solid #795993;
+    border-radius: 9px;
+}
+.player-link { flex-wrap: wrap; }
+.player-link input { min-width: 100%; }
+.player iframe { display: block; width: 100%; }
+
+@property --battle-left-color {
+    syntax: "<color>";
+    inherits: true;
+    initial-value: #7252c7;
+}
+@property --battle-right-color {
+    syntax: "<color>";
+    inherits: true;
+    initial-value: #258fb0;
+}
+.workspace-content { position: relative; isolation: isolate; }
+.workspace-content #app, .workspace-content .site-footer { position: relative; z-index: 1; }
+.battle-ambient {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    opacity: 0;
+    overflow: hidden;
+    transition: opacity .55s ease, --battle-left-color .85s ease, --battle-right-color .85s ease;
+}
+.battle-ambient.on { opacity: 1; }
+.ambient-side {
+    position: absolute;
+    top: -12%;
+    bottom: -12%;
+    width: 58%;
+    background:
+        radial-gradient(ellipse at 33% 48%, color-mix(in srgb,var(--glow) 65%, transparent), transparent 67%),
+        radial-gradient(ellipse at 11% 22%, color-mix(in srgb,var(--glow) 41%, transparent), transparent 67%);
+    animation: ambient-breathe 14s ease-in-out infinite alternate;
+}
+.ambient-left { left: -12%; --glow: var(--battle-left-color); }
+.ambient-right {
+    right: -12%;
+    --glow: var(--battle-right-color);
+    animation-direction: alternate-reverse;
+    background:
+        radial-gradient(ellipse at 67% 48%, color-mix(in srgb,var(--glow) 65%, transparent), transparent 67%),
+        radial-gradient(ellipse at 89% 78%, color-mix(in srgb,var(--glow) 41%, transparent), transparent 67%);
+}
+.ambient-art {
+    position: absolute;
+    inset: 9% 12%;
+    background: var(--ambient-artwork, none) center / cover no-repeat;
+    opacity: .53;
+    filter: blur(85px) saturate(1.45);
+    mask-image: radial-gradient(closest-side, #000 45%, transparent);
+}
+@keyframes ambient-breathe {
+    from { opacity: .74; }
+    to { opacity: 1; }
+}
+@media (max-width: 640px) {
+    .ambient-side { top: -5%; bottom: -5%; width: 70%; }
+    .ambient-left { left: -23%; }
+    .ambient-right { right: -23%; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .battle-ambient { transition: none; }
+    .ambient-side { animation: none; }
+}

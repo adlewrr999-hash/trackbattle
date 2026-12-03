@@ -156,3 +156,13 @@ def test_catalog_retries_an_empty_page_with_more_reported_results():
         data = client.get(f'/api/artists/{artist}/tracks?offset=100').json()
     assert [track['id'] for track in data['tracks']] == ['record']
     assert [call.args[1]['limit'] for call in upstream.call_args_list] == [100, 25]
+
+
+def test_cover_proxy_rejects_other_hosts_and_redirects():
+    assert client.get('/api/cover', params={'url':'https://images.genius.com@localhost/a'}).status_code == 422
+    with patch.object(server.requests, 'get') as request:
+        response = request.return_value.__enter__.return_value
+        response.is_redirect = True
+        response.headers = {'Location':'http://localhost/cover.jpg'}
+        assert client.get('/api/cover', params={'url':'https://images.genius.com/a'}).status_code == 502
+        request.assert_called_once()
