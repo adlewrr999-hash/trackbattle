@@ -627,3 +627,294 @@ body {
     max-width: 70px;
     text-align: center;
 }
+
+/* Neon music arena */
+.battle-ambient {
+    background: #0a0a11;
+}
+.battle-ambient::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(ellipse at center, #05050c80 15%, transparent 76%),
+        url(arena-grain.png);
+    pointer-events: none;
+}
+.ambient-side::after {
+    content: "";
+    position: absolute;
+    inset: 7% 6%;
+    background:
+        radial-gradient(ellipse at 38% 65%, color-mix(in srgb,var(--glow) 39%,transparent), transparent 56%),
+        radial-gradient(ellipse at 67% 30%, color-mix(in srgb,var(--glow) 28%,transparent), transparent 58%);
+    transform: translate(-4%, 4%) scale(1.05);
+    animation: arena-drift 19s ease-in-out infinite alternate;
+}
+.ambient-right::after { animation-duration: 24s; animation-direction: alternate-reverse; }
+@keyframes arena-drift {
+    to { transform: translate(10%, -9%) scale(1.16); }
+}
+
+.arena { max-width: 1080px; }
+.arena .arena-head {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px 24px;
+    text-align: left;
+    margin: 0 0 17px;
+}
+.arena-head .eyebrow { color: #d3badf; font-size: 11px; }
+.arena-head h1 {
+    font-size: clamp(24px, 3.2vw, 42px);
+    line-height: 1.07;
+    letter-spacing: -.05em;
+    margin: 4px 0 0;
+    overflow-wrap: anywhere;
+}
+.arena-head .actions button { padding: 7px 10px; font-size: 12px; }
+.arena .arena-progress {
+    padding: 13px 17px 11px;
+    margin-bottom: 18px;
+    background: #11121ce3;
+    border-color: #ffffff19;
+}
+.arena-progress-values {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+}
+.arena-progress-values div { min-width: 0; }
+.arena-progress-values small,
+.arena-progress-values strong { display: block; }
+.arena-progress-values small { font-size: 11px; }
+.arena-progress-values strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.arena-progress-count { text-align: right; }
+.arena-progress .progress { margin: 8px 0; height: 3px; }
+.arena-progress .progress i { background: linear-gradient(90deg, var(--battle-left-color), var(--battle-right-color)); }
+.arena-stages {
+    display: grid;
+    grid-template-columns: repeat(var(--stage-count), minmax(56px, 1fr));
+    list-style: none;
+    overflow-x: auto;
+    margin: 0;
+    padding: 1px 0 3px;
+}
+.arena-stages li {
+    position: relative;
+    display: grid;
+    grid-template-columns: 19px auto;
+    justify-content: start;
+    align-items: center;
+    gap: 4px;
+    min-height: 24px;
+    color: #b7adbf;
+    font-size: 9px;
+}
+.arena-stages li::before {
+    content: "";
+    position: absolute;
+    inset: 10px 0 auto 15px;
+    height: 1px;
+    background: #ffffff20;
+}
+.arena-stages li > span:last-child {
+    position: relative;
+    padding: 0 2px;
+    background: #181823;
+}
+.stage-dot {
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: 17px;
+    height: 17px;
+    border-radius: 50%;
+    background: #252432;
+    border: 1px solid #ffffff20;
+}
+.arena-stages .done { color: #dfc5ef; }
+.arena-stages .current { color: #fff; font-weight: 700; }
+.arena-stages .current .stage-dot {
+    background: #663b87;
+    border-color: #d1a9f6;
+    box-shadow: 0 0 8px #c28aed59;
+}
+
+.arena .versus {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(54px, 8vw, 116px) minmax(0, 1fr);
+    gap: 9px;
+    align-items: start;
+    --victory: #d9c3fb;
+    animation: arena-arrive .36s ease-out both;
+}
+@keyframes arena-arrive {
+    from { opacity: .63; transform: translateY(5px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+.arena .track-card {
+    --side-glow: var(--battle-left-color);
+    min-width: 0;
+    padding: 0;
+    background: #10111ae8;
+    border: 1px solid color-mix(in srgb,var(--side-glow) 57%, #42414b);
+    box-shadow: 0 17px 42px #05050aa8, 0 0 20px color-mix(in srgb,var(--side-glow) 19%, transparent);
+    transition: transform .26s ease, box-shadow .38s ease, opacity .33s ease, border-color .38s ease;
+}
+.arena .track-card.right { --side-glow: var(--battle-right-color); }
+.arena .track-card .art {
+    margin: 0;
+    border-radius: 19px 19px 0 0;
+    aspect-ratio: 1.29;
+    isolation: isolate;
+    background: radial-gradient(ellipse at 43% 30%, color-mix(in srgb, var(--side-glow) 66%, #151725), #121322 78%);
+}
+.arena .track-card .art::before { display: none; }
+.arena .track-card .track-cover {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 0;
+    box-shadow: none;
+}
+.arena .track-card .disc { width: 53%; margin: -12% 0 0; }
+.arena .track-caption {
+    position: absolute;
+    inset: auto 0 0;
+    padding: 35px clamp(12px, 2vw, 22px) 13px;
+    background: linear-gradient(transparent, #090a13dc 45%, #0c0b14 100%);
+    color: #fff;
+    overflow-wrap: anywhere;
+}
+.arena .track-caption h2 { font-size: clamp(16px,2.4vw,32px); line-height: 1.07; }
+.arena .track-caption p { margin: 3px 0 0; color: #eee5f2; font-size: clamp(11px,1.3vw,15px); }
+.arena .track-caption small { display: block; color: #c4b8cb; font-size: 10px; }
+.arena .track-card .links { margin: 0; padding: 9px 11px 10px; }
+.arena .track-card .player:not(:empty) { margin: 0; padding: 0 10px 10px; }
+.arena .replace-track { top: 10px; right: 10px; }
+@media (hover: hover) {
+    .arena .versus:not(.decided) .track-card:hover {
+        transform: translateY(-4px) scale(1.015);
+        box-shadow: 0 20px 46px #05050aca, 0 0 26px color-mix(in srgb,var(--side-glow) 39%, transparent);
+    }
+}
+.arena-center {
+    min-height: 100%;
+    align-self: stretch;
+    position: relative;
+    display: grid;
+    place-items: center;
+    align-content: center;
+    padding-bottom: 35px;
+}
+.vs-ring {
+    isolation: isolate;
+    position: relative;
+    display: grid;
+    place-items: center;
+    width: clamp(49px,7vw,91px);
+    aspect-ratio: 1;
+    border: 1px solid #ffffff62;
+    border-radius: 50%;
+    background: radial-gradient(circle, #252239, #0d0e18 72%);
+    color: #fff;
+    font-size: clamp(16px,2.9vw,33px);
+    font-weight: 760;
+    letter-spacing: -.06em;
+    text-shadow: 0 0 13px #d1b4ffbf;
+    box-shadow: 0 0 15px #e6ccfa58, inset 0 0 18px #a388d05e;
+    transition: box-shadow .34s ease, border-color .34s ease;
+}
+.vs-ring::before {
+    position: absolute;
+    content: "";
+    inset: -5px;
+    border-radius: inherit;
+    z-index: -1;
+    background: conic-gradient(from 25deg, transparent,var(--battle-right-color),transparent 42%,
+        transparent 56%,var(--battle-left-color),transparent 94%);
+    mask-image: radial-gradient(circle, transparent 65%, #000 68%, #000 70%, transparent 73%);
+    animation: arena-orbit 12s linear infinite;
+}
+.vs-ring::after {
+    content: "";
+    position: absolute;
+    width: 155%;
+    height: 75%;
+    z-index: -2;
+    border-radius: 50%;
+    background: linear-gradient(90deg,var(--battle-left-color),transparent 46% 54%,var(--battle-right-color));
+    opacity: .54;
+    filter: blur(13px);
+    animation: arena-wave 6s ease-in-out infinite alternate;
+}
+@keyframes arena-orbit { to { transform: rotate(360deg); } }
+@keyframes arena-wave { to { transform: scaleX(1.17); opacity: .8; } }
+.victory-label {
+    position: absolute;
+    top: calc(50% + 33px);
+    white-space: nowrap;
+    color: #fff;
+    background: #15111de8;
+    border: 1px solid var(--victory);
+    border-radius: 20px;
+    padding: 3px 8px;
+    font-size: 10px;
+    letter-spacing: .07em;
+    text-transform: uppercase;
+}
+.versus.decided .match-winner {
+    transform: translateY(-4px) scale(1.024);
+    border-color: var(--victory);
+    box-shadow: 0 0 28px color-mix(in srgb,var(--victory) 65%,transparent);
+}
+.versus.decided .track-card:not(.match-winner) { opacity: .44; }
+.versus.decided .vs-ring {
+    border-color: var(--victory);
+    box-shadow: 0 0 38px var(--victory), inset 0 0 20px color-mix(in srgb,var(--victory) 64%,transparent);
+}
+.versus.decided .vs-ring::after {
+    background: var(--victory);
+    transform: scale(1.45);
+    animation: none;
+}
+.arena .arena-vote {
+    margin-top: 16px;
+    padding: 13px 17px 16px;
+    background: #11121eed;
+    border-color: #ffffff19;
+}
+.arena-vote .score-display { font-size: clamp(24px,3vw,38px); }
+.arena-vote .scorebar { height: 6px; background: color-mix(in srgb,var(--battle-right-color) 76%, #a4d7ed); }
+.arena-vote .scorebar div { background: color-mix(in srgb,var(--battle-left-color) 76%, #d2a4f6); }
+.arena-vote #score-text { text-align: center; margin: 7px 0; min-height: 1.5em; }
+.arena-vote #close-match { margin-top: 7px; }
+@media (max-width: 640px) {
+    .arena .arena-head { align-items: flex-start; flex-direction: column; gap: 9px; }
+    .arena .arena-progress { padding: 10px; }
+    .arena-progress-values { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 4px 8px; }
+    .arena-progress-values strong { font-size: 13px; }
+    .arena-progress-count { text-align: left; }
+    .arena .versus { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+    .arena-center { position: absolute; z-index: 3; inset: 0; min-height: 0; top: 19%; bottom: auto; padding: 0; pointer-events: none; }
+    .vs-ring { width: 39px; font-size: 15px; }
+    .victory-label { top: 44px; }
+    .arena .track-card .art { aspect-ratio: .94; }
+    .arena .track-card .links { padding: 6px; gap: 4px; }
+    .arena .track-card .links a, .arena .track-card [data-listen] { padding: 5px 6px; font-size: 10px; }
+    .arena .replace-track { top: 6px; right: 6px; width: 29px; height: 29px; }
+    .arena .track-caption { padding: 24px 8px 8px; }
+    .arena .arena-vote { padding-inline: 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ambient-side::after, .vs-ring::before, .vs-ring::after, .arena .versus { animation: none; }
+    .arena .track-card, .vs-ring { transition: none; }
+}
+
+.studio .site-header { z-index: 4; }
+.arena .track-card .track-cover { object-position: center 40%; }
