@@ -622,3 +622,8 @@ body {
     .battle-ambient { transition: none; }
     .ambient-side { animation: none; }
 }
+
+.studio .site-header nav button[data-page="artists"] > span:last-child {
+    max-width: 70px;
+    text-align: center;
+}

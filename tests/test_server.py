@@ -166,3 +166,27 @@ def test_cover_proxy_rejects_other_hosts_and_redirects():
         response.headers = {'Location':'http://localhost/cover.jpg'}
         assert client.get('/api/cover', params={'url':'https://images.genius.com/a'}).status_code == 502
         request.assert_called_once()
+
+
+def test_community_artist_tournament_rotates_both_finalists():
+    first = [
+        {'id': str(i), 'title': f'First {i}', 'artist': f'Artist {i}', 'artistIds': [str(i)],
+         'entrantId': str(i), 'entrantName': f'Artist {i}'}
+        for i in range(4)
+    ]
+    second = [{**track, 'id': 'new-' + track['id'], 'title': 'New ' + track['title']} for track in first]
+    data = {'name': 'Artist Tournament', 'tracks': first, 'reserves': second, 'rotation': 'oldest', 'slots': 4}
+    created = client.post('/api/community', json=data, headers=owner)
+    assert created.status_code == 200
+    url = '/api/community/' + created.json()['id']
+    opening = client.get(url, headers=owner).json()['rounds'][0]['matches']
+    for match in opening:
+        assert client.post(url+'/vote', json={'match': match['id'], 'score': 70}, headers=owner).status_code == 200
+        response = client.post(url+'/close', json={'match': match['id']}, headers=owner)
+        assert response.status_code == 200
+    state = response.json()
+    assert state['rotation'] == 'oldest'
+    assert state['rounds'][0]['matches'][0]['a'] == opening[0]['a']
+    final = state['rounds'][1]['matches'][0]
+    assert {final['a'], final['b']} == {'new-' + match['a'] for match in opening}
+    assert {track['id'] for track in state['substitutes']} == {final['a'], final['b']}

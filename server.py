@@ -212,10 +212,13 @@ class Track(BaseModel):
     releaseIds: list[str] = Field(default_factory=list, max_length=100)
     coverUrl: str = Field('', max_length=1000)
     isCollaboration: bool = False
+    entrantId: str = Field('', max_length=150)
+    entrantName: str = Field('', max_length=500)
 
 class BattleIn(BaseModel):
     name:str=Field(min_length=1,max_length=120);tracks:list[Track]=Field(min_length=2,max_length=1024);slots:int;adaptive:bool=True;public:bool=False;minimum:int=Field(1,ge=1,le=100000)
-    reserves: list[Track] = Field(default_factory=list, max_length=4096)
+    reserves: list[Track] = Field(default_factory=list, max_length=9216)
+    rotation: Literal['oldest', 'random'] | None = None
 
 
 class Vote(BaseModel):
@@ -235,6 +238,26 @@ class ReplaceTrack(BaseModel):
 
 def all_tracks(state):
     return [*state['tracks'], *state.get('substitutes', [])]
+
+
+def rotate_entrants(state, winners):
+    rotation = state.get('rotation')
+    if not rotation:
+        return winners
+    groups = {track['entrantId']: [track] for track in state['tracks']}
+    for track in state.get('reserves', []):
+        groups[track['entrantId']].append(track)
+    index = len(state['rounds'])
+    used = {track['id'] for track in all_tracks(state)}
+    next_tracks = []
+    for winner in winners:
+        choices = groups[winner['entrantId']]
+        chosen = choices[min(index, len(choices)-1) if rotation == 'oldest' else index % len(choices)]
+        if chosen['id'] not in used:
+            state.setdefault('substitutes', []).append(chosen)
+            used.add(chosen['id'])
+        next_tracks.append(chosen)
+    return next_tracks
 
 
 def next_power(n):return 1<<(max(2,n)-1).bit_length()
@@ -282,6 +305,15 @@ def new_battle(body:BattleIn,x_token:Optional[str]=Header(None)):
     for track in body.reserves:
         if track.id not in used:
             reserves.setdefault(track.id, track.model_dump())
+    if body.rotation:
+        entrants = {track['entrantId'] for track in ts}
+        if '' in entrants or len(entrants) != len(ts) or any(
+            track['entrantId'] not in entrants or not track['entrantName'] or
+            track['entrantId'] not in track['artistIds']
+            for track in [*ts, *reserves.values()]
+        ):
+            raise HTTPException(400, 'У каждого артиста должен быть свой список треков.')
+        s['rotation'] = body.rotation
     if reserves:
         s['reserves'] = list(reserves.values())
     with connect() as c:c.execute('INSERT INTO battles VALUES(?,?,?,?)',(bid,owner,json.dumps(s,ensure_ascii=False),int(body.public)))
@@ -305,6 +337,8 @@ def replace_track(bid: str, body: ReplaceTrack, x_token: Optional[str] = Header(
         if not match or match['id'] != body.match or match.get('revision', 0) != body.revision:
             raise HTTPException(409, 'Матч изменился. Обновите страницу.')
         round_state = state['rounds'][-1]
+        if state.get('rotation'):
+            raise HTTPException(409, 'В этом турнире треки меняются между раундами.')
         if round_state['number'] != 1:
             raise HTTPException(409, 'Замена доступна только в первом раунде.')
         votes = connection.execute(
@@ -363,7 +397,9 @@ def close(bid:str,body:Close,x_token:Optional[str]=Header(None)):
             ids=rr['byes']+[x.get('tieWinner') or (x['a'] if x['score']>50 else x['b']) for x in rr['matches']]
             if len(ids)==1:s['champion']=ids[0]
             else:
-                mp={t['id']:t for t in all_tracks(s)};s['rounds'].append(round_for([mp[i] for i in ids],rr['capacity']//2,s['adaptive'],s['seed'],len(s['rounds'])))
+                mp = {t['id']: t for t in all_tracks(s)}
+                winners = rotate_entrants(s, [mp[i] for i in ids])
+                s['rounds'].append(round_for(winners, rr['capacity']//2, s['adaptive'], s['seed'], len(s['rounds'])))
         c.execute('UPDATE battles SET state=? WHERE id=?',(json.dumps(s,ensure_ascii=False),bid));return view(c,r,s,x_token)
 STATIC_DIR = ROOT / 'static'
 

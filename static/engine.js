@@ -36,7 +36,7 @@ function allTracks(t) {
 function replaceTrack(t, side, reserves = t.reserves ?? [], random = Math.random) {
     const round = t.rounds.at(-1);
     const match = round.matches.find(item => item.score === null);
-    if (round.number !== 1 || !match || t.champion || t.community || !['a', 'b'].includes(side)) {
+    if (round.number !== 1 || !match || t.champion || t.community || t.rotation || !['a', 'b'].includes(side)) {
         throw Error('Этот трек нельзя заменить.');
     }
     const tracks = allTracks(t);
@@ -55,6 +55,23 @@ function replaceTrack(t, side, reserves = t.reserves ?? [], random = Math.random
     return replacement;
 }
 
+function rotateEntrants(t, winners, nextRound) {
+    if (!t.rotation) return winners;
+    const groups = new Map(t.tracks.map(track => [track.entrantId, [track]]));
+    for (const track of t.reserves ?? []) groups.get(track.entrantId).push(track);
+    const used = new Set(allTracks(t).map(track => track.id));
+    return winners.map(winner => {
+        const choices = groups.get(winner.entrantId);
+        const index = t.rotation === 'oldest' ? Math.min(nextRound, choices.length-1) : nextRound % choices.length;
+        const chosen = choices[index];
+        if (!used.has(chosen.id)) {
+            (t.substitutes ??= []).push(chosen);
+            used.add(chosen.id);
+        }
+        return chosen;
+    });
+}
+
 function finishRound(t, round) {
     if (round.matches.some(match => match.score === null)) return;
     const ids = [...round.byes, ...round.matches.map(match => match.score > 50 ? match.a : match.b)];
@@ -62,7 +79,8 @@ function finishRound(t, round) {
         t.champion = ids[0];
     } else {
         const tracks = new Map(allTracks(t).map(track => [track.id, track]));
-        t.rounds.push(makeRound(ids.map(id => tracks.get(id)), round.capacity / 2, t.adaptive, t.seed, t.rounds.length));
+        const winners = rotateEntrants(t, ids.map(id => tracks.get(id)), t.rounds.length);
+        t.rounds.push(makeRound(winners, round.capacity / 2, t.adaptive, t.seed, t.rounds.length));
     }
 }
 

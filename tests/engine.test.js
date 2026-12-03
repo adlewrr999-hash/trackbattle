@@ -48,3 +48,23 @@ console.log('Saved state, same-winner edit, and changed-winner redraw: PASS');
     assert.equal(restored.tracks.length, 4);
 }
 console.log('First-round replacement uses a same-artist reserve and preserves earlier results: PASS');
+
+{
+    const first = Array.from({length: 4}, (_, i) => ({...track(i,i), entrantId:String(i), entrantName:'Artist '+i}));
+    const second = first.map((t,i) => ({...t,id:'round2-'+i,title:'New song '+i}));
+    const tournament = E.create(first,4,false,'Artists');
+    tournament.rotation = 'oldest';
+    tournament.reserves = second;
+    E.advance(tournament,70);
+    E.advance(tournament,70);
+    const opening = tournament.rounds[0].matches.map(m => m.a);
+    const final = tournament.rounds[1].matches[0];
+    assert.deepEqual([final.a,final.b].sort(),opening.map(id=>'round2-'+id).sort());
+    assert(tournament.rounds[0].matches.every(m=>!m.a.startsWith('round2-')));
+    const restored = JSON.parse(JSON.stringify(tournament));
+    E.advance(restored,70);
+    assert.equal(restored.champion,final.a);
+    E.editResult(restored,0,restored.rounds[0].matches[0].id,30);
+    assert(restored.rounds[1].matches.some(m=>[m.a,m.b].includes('round2-'+restored.rounds[0].matches[0].b)));
+}
+console.log('Artist tournament rotates songs and preserves round history after restoring and editing: PASS');
