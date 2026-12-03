@@ -241,6 +241,21 @@ def all_tracks(state):
     return [*state['tracks'], *state.get('substitutes', [])]
 
 
+def date_bound(track, latest):
+    date = re.fullmatch(r'(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?', track['date'])
+    if not date:
+        return ''
+    return '-'.join((date[1], date[2] or ('12' if latest else '01'), date[3] or ('31' if latest else '01')))
+
+
+def opening_choices(tracks):
+    dated = [track for track in tracks if date_bound(track, False)]
+    if not dated:
+        return tracks
+    latest_start = max(date_bound(track, False) for track in dated)
+    return [track for track in dated if date_bound(track, True) < latest_start] or dated
+
+
 def rotate_entrants(state, winners):
     rotation = state.get('rotation')
     if not rotation:
@@ -248,15 +263,25 @@ def rotate_entrants(state, winners):
     groups = {track['entrantId']: [track] for track in state['tracks']}
     for track in state.get('reserves', []):
         groups[track['entrantId']].append(track)
-    index = len(state['rounds'])
-    used = {track['id'] for track in all_tracks(state)}
+    known = {track['id'] for track in all_tracks(state)}
+    played = {track_id for current_round in state['rounds']
+              for track_id in [*current_round['byes'], *(
+                  entry[side] for entry in current_round['matches'] for side in ('a', 'b')
+              )]}
+    rng = random.Random(state['seed'] + len(state['rounds']) * 1597334677)
     next_tracks = []
     for winner in winners:
-        choices = groups[winner['entrantId']]
-        chosen = choices[min(index, len(choices)-1) if rotation == 'oldest' else index % len(choices)]
-        if chosen['id'] not in used:
+        group = groups[winner['entrantId']]
+        if rotation == 'oldest':
+            previous_date = date_bound(winner, True)
+            candidates = [track for track in group if previous_date and date_bound(track, False) > previous_date]
+        else:
+            others = [track for track in group if track['id'] != winner['id']]
+            candidates = [track for track in others if track['id'] not in played] or others
+        chosen = rng.choice(candidates) if candidates else winner
+        if chosen['id'] not in known:
             state.setdefault('substitutes', []).append(chosen)
-            used.add(chosen['id'])
+            known.add(chosen['id'])
         next_tracks.append(chosen)
     return next_tracks
 
@@ -338,8 +363,6 @@ def replace_track(bid: str, body: ReplaceTrack, x_token: Optional[str] = Header(
         if not match or match['id'] != body.match or match.get('revision', 0) != body.revision:
             raise HTTPException(409, 'Матч изменился. Обновите страницу.')
         round_state = state['rounds'][-1]
-        if state.get('rotation'):
-            raise HTTPException(409, 'В этом турнире треки меняются между раундами.')
         if round_state['number'] != 1:
             raise HTTPException(409, 'Замена доступна только в первом раунде.')
         votes = connection.execute(
@@ -355,7 +378,10 @@ def replace_track(bid: str, body: ReplaceTrack, x_token: Optional[str] = Header(
         artist = artist or next(iter(previous['artistIds']), None)
         candidates = [
             track for track in state.get('reserves', [])
-            if artist and artist in track['artistIds'] and track['id'] not in tracks
+            if track['id'] not in tracks and (
+                track['entrantId'] == previous['entrantId'] if state.get('rotation')
+                else artist and artist in track['artistIds']
+            )
         ]
         if not candidates:
             raise HTTPException(409, 'В загруженном каталоге нет свободных треков этого исполнителя для замены.')
@@ -364,7 +390,8 @@ def replace_track(bid: str, body: ReplaceTrack, x_token: Optional[str] = Header(
             if not track.get('isCollaboration') and len(set(track['artistIds'])) == 1
             and not re.search(r'\b(?:feat\.?|ft\.?|featuring)\s', track['title'] + ' ' + track['artist'], re.I)
         ]
-        replacement = {**secrets.choice(solo or candidates), 'replacementArtistId': artist}
+        choices = opening_choices(candidates) if state.get('rotation') == 'oldest' else solo or candidates
+        replacement = {**secrets.choice(choices), 'replacementArtistId': artist}
         other_artists = set(opponent['artistIds'])
         round_state['internal'] += bool(other_artists.intersection(replacement['artistIds'])) - bool(other_artists.intersection(previous['artistIds']))
         round_state['replaced'] = True

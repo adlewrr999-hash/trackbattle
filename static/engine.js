@@ -36,7 +36,7 @@ function allTracks(t) {
 function replaceTrack(t, side, reserves = t.reserves ?? [], random = Math.random) {
     const round = t.rounds.at(-1);
     const match = round.matches.find(item => item.score === null);
-    if (round.number !== 1 || !match || t.champion || t.community || t.rotation || !['a', 'b'].includes(side)) {
+    if (round.number !== 1 || !match || t.champion || t.community || !['a', 'b'].includes(side)) {
         throw Error('Этот трек нельзя заменить.');
     }
     const tracks = allTracks(t);
@@ -44,11 +44,13 @@ function replaceTrack(t, side, reserves = t.reserves ?? [], random = Math.random
     const opponent = tracks.find(track => track.id === match[side === 'a' ? 'b' : 'a']);
     const artist = previous.replacementArtistId || previous.sourceArtists?.[0] || previous.artistIds[0];
     const used = new Set(tracks.map(track => track.id));
-    const candidates = reserves.filter(track => artist && track.artistIds.includes(artist) && !used.has(track.id));
+    const candidates = reserves.filter(track => !used.has(track.id) && (t.rotation
+        ? track.entrantId === previous.entrantId
+        : artist && track.artistIds.includes(artist)));
     if (!candidates.length) throw Error('В загруженном каталоге нет свободных треков этого исполнителя для замены.');
     const solo = candidates.filter(track => !track.isCollaboration && new Set(track.artistIds).size === 1 &&
         !/\b(?:feat\.?|ft\.?|featuring)\s/i.test(track.title + ' ' + track.artist));
-    const choices = solo.length ? solo : candidates;
+    const choices = t.rotation === 'oldest' ? openingChoices(candidates) : solo.length ? solo : candidates;
     const replacement = {...choices[Math.floor(random() * choices.length)], replacementArtistId:artist};
     round.internal += Number(conflict(replacement, opponent)) - Number(conflict(previous, opponent));
     round.replaced = true;
@@ -58,18 +60,47 @@ function replaceTrack(t, side, reserves = t.reserves ?? [], random = Math.random
     return replacement;
 }
 
+function dateBound(track, latest) {
+    const date = track.date?.match(/^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/);
+    if (!date) return '';
+    return [date[1],date[2] || (latest ? '12' : '01'),date[3] || (latest ? '31' : '01')].join('-');
+}
+
+function openingChoices(tracks) {
+    const dated = tracks.filter(track=>dateBound(track,false));
+    if (!dated.length) return tracks;
+    const latestStart = dated.reduce((latest,track)=> {
+        const date = dateBound(track,false);
+        return date > latest ? date : latest;
+    },'');
+    const withLaterTrack = dated.filter(track=>dateBound(track,true)<latestStart);
+    return withLaterTrack.length ? withLaterTrack : dated;
+}
+
 function rotateEntrants(t, winners, nextRound) {
     if (!t.rotation) return winners;
     const groups = new Map(t.tracks.map(track => [track.entrantId, [track]]));
     for (const track of t.reserves ?? []) groups.get(track.entrantId).push(track);
-    const used = new Set(allTracks(t).map(track => track.id));
+    const known = new Set(allTracks(t).map(track => track.id));
+    const played = new Set(t.rounds.flatMap(round => [
+        ...round.byes, ...round.matches.flatMap(match => [match.a,match.b]),
+    ]));
+    const random = rng(t.seed + Math.imul(nextRound, 1597334677));
     return winners.map(winner => {
-        const choices = groups.get(winner.entrantId);
-        const index = t.rotation === 'oldest' ? Math.min(nextRound, choices.length-1) : nextRound % choices.length;
-        const chosen = choices[index];
-        if (!used.has(chosen.id)) {
+        const group = groups.get(winner.entrantId);
+        let candidates;
+        if (t.rotation === 'oldest') {
+            const previousDate = dateBound(winner,true);
+            candidates = previousDate ? group.filter(track => dateBound(track,false) > previousDate) : [];
+        } else {
+            const others = group.filter(track => track.id !== winner.id);
+            const unplayed = others.filter(track => !played.has(track.id));
+            candidates = unplayed.length ? unplayed : others;
+        }
+        const chosen = candidates.length ? candidates[Math.floor(random()*candidates.length)] : winner;
+        if (!known.has(chosen.id)) {
             (t.substitutes ??= []).push(chosen);
-            used.add(chosen.id);
+            known.add(chosen.id);
         }
         return chosen;
     });
@@ -114,5 +145,5 @@ function editResult(t, roundIndex, matchId, score) {
     return t;
 }
 function undo(t){if(!t.rounds.some(r=>r.matches.some(m=>m.score!==null)))return t;t.champion=null;while(t.rounds.length>1&&!t.rounds.at(-1).matches.some(m=>m.score!==null))t.rounds.pop();let m=t.rounds.at(-1).matches.filter(x=>x.score!==null).at(-1);if(m)m.score=null;t.updated=Date.now();return t;}
-root.TB={rng,shuffle,nextPower,conflict,blossom,pairRound,makeRound,create,advance,editResult,undo,allTracks,replaceTrack};if(typeof module!=='undefined')module.exports=root.TB;
+root.TB={rng,shuffle,nextPower,conflict,blossom,pairRound,makeRound,create,advance,editResult,undo,allTracks,replaceTrack,openingChoices};if(typeof module!=='undefined')module.exports=root.TB;
 })(globalThis);

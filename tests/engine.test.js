@@ -50,8 +50,8 @@ console.log('Saved state, same-winner edit, and changed-winner redraw: PASS');
 console.log('First-round replacement uses a same-artist reserve and preserves earlier results: PASS');
 
 {
-    const first = Array.from({length: 4}, (_, i) => ({...track(i,i), entrantId:String(i), entrantName:'Artist '+i}));
-    const second = first.map((t,i) => ({...t,id:'round2-'+i,title:'New song '+i}));
+    const first = Array.from({length: 4}, (_, i) => ({...track(i,i), entrantId:String(i), entrantName:'Artist '+i,date:'2020'}));
+    const second = first.map((t,i) => ({...t,id:'round2-'+i,title:'New song '+i,date:'2021'}));
     const tournament = E.create(first,4,false,'Artists');
     tournament.rotation = 'oldest';
     tournament.reserves = second;
@@ -81,3 +81,31 @@ console.log('Artist tournament rotates songs and preserves round history after r
     assert.equal(E.replaceTrack(battle,side,reserves,()=>0).id,'3');
 }
 console.log('Featured entry uses its assigned artist and takes a solo before another feature: PASS');
+
+{
+    const first = Array.from({length: 4}, (_, i) => ({...track(i,i), entrantId:String(i), date:'2020'}));
+    const reserves = first.flatMap(t => [
+        {...t,id:'swap-'+t.id,date:'2019'},
+        {...t,id:'older-'+t.id,date:'2018'},
+        {...t,id:'same-year-'+t.id,date:'2020-06-05'},
+        {...t,id:'newer-'+t.id,date:'2021'},
+        {...t,id:'unknown-'+t.id,date:''},
+    ]);
+    const battle = E.create(first,4,false,'Random chronology');
+    battle.rotation = 'oldest';
+    battle.reserves = reserves;
+    const match = battle.rounds[0].matches[0];
+    const previous = E.allTracks(battle).find(t=>t.id===match.a);
+    const swapped = E.replaceTrack(battle,'a',reserves,()=>0);
+    assert.equal(swapped.entrantId, previous.entrantId);
+    assert.equal(swapped.date,'2019');
+    E.advance(battle,70);
+    const otherWinner = battle.rounds[0].matches[1].a;
+    E.advance(battle,70);
+    const final = battle.rounds[1].matches[0];
+    const finalists = E.allTracks(battle).filter(t=>[final.a,final.b].includes(t.id));
+    assert(finalists.find(t=>t.entrantId===otherWinner).id.startsWith('newer-'));
+    assert(finalists.find(t=>t.entrantId===swapped.entrantId).date > swapped.date);
+    assert.throws(()=>E.replaceTrack(battle,'a'),/нельзя заменить/);
+}
+console.log('Artist swap works in round one, and chronology excludes older, same-year, and undated tracks: PASS');

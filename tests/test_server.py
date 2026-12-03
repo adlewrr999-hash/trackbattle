@@ -171,10 +171,10 @@ def test_cover_proxy_rejects_other_hosts_and_redirects():
 def test_community_artist_tournament_rotates_both_finalists():
     first = [
         {'id': str(i), 'title': f'First {i}', 'artist': f'Artist {i}', 'artistIds': [str(i)],
-         'entrantId': str(i), 'entrantName': f'Artist {i}'}
+         'entrantId': str(i), 'entrantName': f'Artist {i}', 'date': '2020'}
         for i in range(4)
     ]
-    second = [{**track, 'id': 'new-' + track['id'], 'title': 'New ' + track['title']} for track in first]
+    second = [{**track, 'id': 'new-' + track['id'], 'title': 'New ' + track['title'], 'date': '2021'} for track in first]
     data = {'name': 'Artist Tournament', 'tracks': first, 'reserves': second, 'rotation': 'oldest', 'slots': 4}
     created = client.post('/api/community', json=data, headers=owner)
     assert created.status_code == 200
@@ -213,3 +213,25 @@ def test_featured_slot_prefers_a_solo_by_the_assigned_artist():
     }, headers=owner)
     assert response.status_code == 200
     assert response.json()['substitutes'][0]['id'] == 'guest-solo'
+
+
+def test_artist_cup_can_replace_first_round_track():
+    first = [
+        {'id': f'first-{i}', 'title': f'First {i}', 'artist': f'Artist {i}', 'artistIds': [str(i)],
+         'entrantId': str(i), 'entrantName': f'Artist {i}', 'date': '2020'}
+        for i in range(2)
+    ]
+    reserves = [
+        {**t, 'id': f'swap-{i}', 'title': 'Reserve', 'date': '2019'}
+        for i, t in enumerate(first)
+    ]
+    created = client.post('/api/community', json={
+        'name':'Artist swap', 'tracks':first, 'reserves':reserves, 'rotation':'oldest', 'slots':4,
+    }, headers=owner)
+    url = '/api/community/' + created.json()['id']
+    match = client.get(url).json()['rounds'][0]['matches'][0]
+    response = client.post(url+'/replace-track', json={'match':match['id'],'side':'a'}, headers=owner)
+    assert response.status_code == 200
+    updated = response.json()
+    assert updated['substitutes'][0]['entrantId'] == match['a'].split('-')[1]
+    assert updated['rounds'][0]['matches'][0]['revision'] == 1
