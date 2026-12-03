@@ -68,3 +68,16 @@ console.log('First-round replacement uses a same-artist reserve and preserves ea
     assert(restored.rounds[1].matches.some(m=>[m.a,m.b].includes('round2-'+restored.rounds[0].matches[0].b)));
 }
 console.log('Artist tournament rotates songs and preserves round history after restoring and editing: PASS');
+
+{
+    const fit = {...track(0,['lead','guest']), replacementArtistId:'guest'};
+    const opponent = track(1,'other');
+    const battle = E.create([fit,opponent],4,false,'Solo replacement');
+    const match = battle.rounds[0].matches[0];
+    const side = match.a === fit.id ? 'a' : 'b';
+    const solo = track(2,'guest');
+    const reserves = [track(3,['guest','another']), track(4,'lead'), solo];
+    assert.equal(E.replaceTrack(battle,side,reserves,()=>0).id,solo.id);
+    assert.equal(E.replaceTrack(battle,side,reserves,()=>0).id,'3');
+}
+console.log('Featured entry uses its assigned artist and takes a solo before another feature: PASS');

@@ -387,18 +387,27 @@ function selection(cup = false, seed = 137) {
         tracks:[...assigned].filter(([,owner])=>owner===group).map(([track])=>track),
     })).filter(group=>group.tracks.length) : [];
     if (cup && rotationOrder === 'oldest') lineups.forEach(group => group.tracks.sort(ordered));
-    return {pool, chosen: [...assigned.keys()], counts, lineups};
+    const owners = new Map([...assigned].map(([track, group]) => [track.id, group.artist.id]));
+    return {pool, chosen: [...assigned.keys()], counts, lineups, owners};
 }
-function preview(){let {pool,chosen,counts,lineups}=selection(artistCup),
+function preview(){let {pool,chosen,counts,lineups,owners}=selection(artistCup),
 participants=artistCup?lineups.length:chosen.length,
 slots=artistCup?Math.max(4,E.nextPower(participants)):draft.slots,
 selected=new Set(chosen.map(t=>t.id)),filtered=draft.tracks.filter(t=>!previewFilter||`${t.title} ${t.artist} ${t.album??''} ${t.aliases??''}`.toLowerCase().includes(previewFilter.toLowerCase()));let pages=Math.max(1,Math.ceil(filtered.length/50));previewPage=Math.min(previewPage,pages-1);app.innerHTML=`<header class="workspace-heading"><h1>Участники турнира</h1></header><div class="layout"><section class="panel"><div class="section-top"><h2>Каталог</h2><button id="custom">+ Свой трек</button></div><input id="filter" value="${esc(previewFilter)}" placeholder="Найти трек или исполнителя"><div class="scroll">${filtered.slice(previewPage*50,previewPage*50+50).map(t=>`<div class="track-row"><input type="checkbox" data-track="${esc(t.id)}" ${!draft.excluded.includes(t.id)?'checked':''}><div class="grow"><strong>${esc(t.title)}</strong><small>${esc(t.artist)} · ${esc(t.date||'год неизвестен')} · ${esc(cat[t.category]||t.category)} · ${esc(t.source)}${t.confidence?' · '+esc(t.confidence):''}</small>${t.evidence?`<small>${esc(t.evidence)}</small>`:''}</div><span class="chip">${selected.has(t.id)?'В сетке':draft.excluded.includes(t.id)?'Исключён':'Вне отбора'}</span></div>`).join('')||'<div class="empty">Нет записей. Добавь треки или загрузи каталог.</div>'}</div><div class="pagination"><button id="prev" ${previewPage===0?'disabled':''}>←</button><small>${previewPage+1} / ${pages}</small><button id="next" ${previewPage===pages-1?'disabled':''}>→</button></div></section><section class="panel sticky"><h2>Готовность сетки</h2><div ${artistCup?'hidden':''}><label class="label" for="preview-mode">Распределение мест</label><select id="preview-mode">${[['equal','Поровну по исполнителям'],['all','Вся доступная дискография'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([value,label])=>`<option value="${value}" ${draft.mode===value?'selected':''}>${label}</option>`).join('')}</select></div><div class="stats"><div><strong>${pool.length}</strong><small>Под фильтры</small></div><div><strong>${participants}</strong><small>${artistCup?'Артисты':'Участники'}</small></div><div><strong>${slots}</strong><small>Слоты</small></div></div>${!artistCup&&participants>slots?'<div class="notice error">Исключи лишние записи или увеличь сетку.</div>':participants>=2?`<div class="notice">${participants-1} матчей · ${E.nextPower(participants)-participants} автопроходов в первом раунде.</div>`:''}${pool.length>chosen.length?`<p class="muted">${pool.length-chosen.length} записей не попали в отбор.</p>`:''}${draft.artists.map(a=>`<div class="line" style="margin:8px 0"><span>${esc(a.name)}</span><span>${!artistCup&&draft.mode==='all'?chosen.filter(t=>t.artistIds.includes(a.id)||t.sourceArtists?.includes(a.id)).length:(counts[a.id]||0)}</span></div>`).join('')}<small>${artistCup?'Число рядом с именем — треки для смены по раундам. Артисты без треков пропускаются.':`${draft.mode==='equal'?'Места распределяются по кругу. Если у артиста треков не хватит, остальные места получат другие артисты. ':''}Фит занимает одно место в сетке. При жеребьёвке учитываются все его участники.`}</small><div class="actions" style="margin-top:15px"><button id="back">← Настройки</button><button class="primary" id="start" ${participants<2||participants>1024||participants>slots?'disabled':''}>Начать турнир →</button></div></section></div>`;$('#custom').onclick=custom;$('#preview-mode').onchange=e=>{draft.mode=e.target.value;preview()};$('#back').onclick=()=>page(artistCup?'artists':'home');$('#prev').onclick=()=>{previewPage--;preview()};$('#next').onclick=()=>{previewPage++;preview()};$('#filter').oninput=e=>{previewFilter=e.target.value;previewPage=0;let pos=e.target.selectionStart;preview();$('#filter').focus();$('#filter').setSelectionRange(pos,pos)};document.querySelectorAll('[data-track]').forEach(b=>b.onchange=()=>{draft.excluded=b.checked?draft.excluded.filter(x=>x!==b.dataset.track):[...draft.excluded,b.dataset.track];preview()});$('#start').onclick=async()=>{const withCredits = track => ({
     ...track,
     artistIds:[...new Set([...track.artistIds,...(track.sourceArtists||[])])],
+    isCollaboration:isCollaboration(track),
 });
-let ts = chosen.map(withCredits);
-const artists = new Set(ts.map(track => track.artistIds[0]));
-let reserves = pool.filter(track => !selected.has(track.id) && artists.has(track.artistIds[0] ?? track.sourceArtists?.[0])).map(withCredits);
+const selectedArtists = new Set(draft.artists.map(artist => artist.id));
+let ts = chosen.map(track => {
+    const entry = withCredits(track);
+    entry.replacementArtistId = owners?.get(track.id) ?? entry.artistIds.find(id=>selectedArtists.has(id));
+    return entry;
+});
+const artists = new Set(ts.map(track => track.replacementArtistId));
+let reserves = pool.map(withCredits)
+    .filter(track => !selected.has(track.id) && track.artistIds.some(id=>artists.has(id)));
+reserves.sort((a,b) => Number(a.isCollaboration) - Number(b.isCollaboration));
 const rotation = artistCup ? rotationOrder : null;
 if (rotation) {
     const groups = selection(true, Math.floor(Math.random()*4294967296)).lineups;

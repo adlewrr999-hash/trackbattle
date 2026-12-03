@@ -42,11 +42,14 @@ function replaceTrack(t, side, reserves = t.reserves ?? [], random = Math.random
     const tracks = allTracks(t);
     const previous = tracks.find(track => track.id === match[side]);
     const opponent = tracks.find(track => track.id === match[side === 'a' ? 'b' : 'a']);
-    const artist = previous.artistIds[0];
+    const artist = previous.replacementArtistId || previous.sourceArtists?.[0] || previous.artistIds[0];
     const used = new Set(tracks.map(track => track.id));
-    const candidates = reserves.filter(track => artist && track.artistIds[0] === artist && !used.has(track.id));
-    if (!candidates.length) throw Error('У этого исполнителя нет свободных треков для замены.');
-    const replacement = candidates[Math.floor(random() * candidates.length)];
+    const candidates = reserves.filter(track => artist && track.artistIds.includes(artist) && !used.has(track.id));
+    if (!candidates.length) throw Error('В загруженном каталоге нет свободных треков этого исполнителя для замены.');
+    const solo = candidates.filter(track => !track.isCollaboration && new Set(track.artistIds).size === 1 &&
+        !/\b(?:feat\.?|ft\.?|featuring)\s/i.test(track.title + ' ' + track.artist));
+    const choices = solo.length ? solo : candidates;
+    const replacement = {...choices[Math.floor(random() * choices.length)], replacementArtistId:artist};
     round.internal += Number(conflict(replacement, opponent)) - Number(conflict(previous, opponent));
     round.replaced = true;
     match[side] = replacement.id;

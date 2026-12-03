@@ -190,3 +190,26 @@ def test_community_artist_tournament_rotates_both_finalists():
     final = state['rounds'][1]['matches'][0]
     assert {final['a'], final['b']} == {'new-' + match['a'] for match in opening}
     assert {track['id'] for track in state['substitutes']} == {final['a'], final['b']}
+
+
+def test_featured_slot_prefers_a_solo_by_the_assigned_artist():
+    tracks = [
+        {'id':'fit','title':'Fit','artist':'Lead feat. Guest','artistIds':['lead','guest'],
+         'replacementArtistId':'guest'},
+        {'id':'other','title':'Other','artist':'Other','artistIds':['other']},
+    ]
+    reserves = [
+        {'id':'new-fit','title':'Fit 2','artist':'Guest feat. Another','artistIds':['guest','another']},
+        {'id':'lead-solo','title':'Lead Solo','artist':'Lead','artistIds':['lead']},
+        {'id':'guest-solo','title':'Guest Solo','artist':'Guest','artistIds':['guest']},
+    ]
+    created = client.post('/api/community', json={
+        'name':'Artist credits','tracks':tracks,'reserves':reserves,'slots':4,
+    }, headers=owner)
+    url = '/api/community/' + created.json()['id']
+    match = client.get(url, headers=owner).json()['rounds'][0]['matches'][0]
+    response = client.post(url+'/replace-track', json={
+        'match':match['id'],'side':'a' if match['a']=='fit' else 'b',
+    }, headers=owner)
+    assert response.status_code == 200
+    assert response.json()['substitutes'][0]['id'] == 'guest-solo'

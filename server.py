@@ -1,6 +1,6 @@
 """Local-first TrackBattle API. Only permitted MusicBrainz metadata; no streaming."""
 from pathlib import Path
-import os, time, uuid, json, sqlite3, secrets, hashlib, random
+import os, time, uuid, json, sqlite3, secrets, hashlib, random, re
 from contextlib import contextmanager, closing
 from catalog import mb, recording
 from genius_catalog import artist_tracks, search_artists, song_links
@@ -212,6 +212,7 @@ class Track(BaseModel):
     releaseIds: list[str] = Field(default_factory=list, max_length=100)
     coverUrl: str = Field('', max_length=1000)
     isCollaboration: bool = False
+    replacementArtistId: str = Field('', max_length=150)
     entrantId: str = Field('', max_length=150)
     entrantName: str = Field('', max_length=500)
 
@@ -350,14 +351,20 @@ def replace_track(bid: str, body: ReplaceTrack, x_token: Optional[str] = Header(
         tracks = {track['id']: track for track in all_tracks(state)}
         previous = tracks[match[body.side]]
         opponent = tracks[match['b' if body.side == 'a' else 'a']]
-        artist = next(iter(previous['artistIds']), None)
+        artist = previous.get('replacementArtistId') or next(iter(previous.get('sourceArtists', [])), None)
+        artist = artist or next(iter(previous['artistIds']), None)
         candidates = [
             track for track in state.get('reserves', [])
-            if artist and track['artistIds'] and track['artistIds'][0] == artist and track['id'] not in tracks
+            if artist and artist in track['artistIds'] and track['id'] not in tracks
         ]
         if not candidates:
-            raise HTTPException(409, 'У этого исполнителя нет свободных треков для замены.')
-        replacement = secrets.choice(candidates)
+            raise HTTPException(409, 'В загруженном каталоге нет свободных треков этого исполнителя для замены.')
+        solo = [
+            track for track in candidates
+            if not track.get('isCollaboration') and len(set(track['artistIds'])) == 1
+            and not re.search(r'\b(?:feat\.?|ft\.?|featuring)\s', track['title'] + ' ' + track['artist'], re.I)
+        ]
+        replacement = {**secrets.choice(solo or candidates), 'replacementArtistId': artist}
         other_artists = set(opponent['artistIds'])
         round_state['internal'] += bool(other_artists.intersection(replacement['artistIds'])) - bool(other_artists.intersection(previous['artistIds']))
         round_state['replaced'] = True
