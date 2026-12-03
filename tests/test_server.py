@@ -235,3 +235,34 @@ def test_artist_cup_can_replace_first_round_track():
     updated = response.json()
     assert updated['substitutes'][0]['entrantId'] == match['a'].split('-')[1]
     assert updated['rounds'][0]['matches'][0]['revision'] == 1
+
+
+def test_artist_cup_final_replacement_respects_previous_round_date():
+    first = [
+        {'id': str(i), 'title': f'Track {i}', 'artist': f'Artist {i}', 'artistIds': [str(i)],
+         'entrantId': str(i), 'entrantName': f'Artist {i}', 'date': '2020'}
+        for i in range(4)
+    ]
+    reserves = [
+        {**t, 'id': f'{t["id"]}-{year}', 'date': str(year)}
+        for t in first for year in (2019, 2021, 2022)
+    ]
+    created = client.post('/api/community', json={
+        'name':'Artist swap final', 'tracks':first, 'reserves':reserves, 'rotation':'oldest', 'slots':4,
+    }, headers=owner)
+    url = '/api/community/' + created.json()['id']
+    opening = client.get(url).json()['rounds'][0]['matches']
+    for match in opening:
+        assert client.post(url+'/vote', json={'match':match['id'],'score':70}, headers=owner).status_code == 200
+        assert client.post(url+'/close', json={'match':match['id']}, headers=owner).status_code == 200
+    final = client.get(url).json()['rounds'][1]['matches'][0]
+    change = {'match':final['id'],'side':'a'}
+    response = client.post(url+'/replace-track', json=change, headers=owner)
+    assert response.status_code == 200
+    state = response.json()
+    replacement = state['substitutes'][-1]
+    assert replacement['entrantId'] == final['a'].split('-')[0]
+    assert replacement['date'] > '2020'
+    assert replacement['id'] != final['a']
+    rejected = client.post(url+'/replace-track', json={**change,'revision':1}, headers=owner)
+    assert rejected.status_code == 409

@@ -242,7 +242,7 @@ def all_tracks(state):
 
 
 def date_bound(track, latest):
-    date = re.fullmatch(r'(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?', track['date'])
+    date = re.fullmatch(r'(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?', track.get('date', ''))
     if not date:
         return ''
     return '-'.join((date[1], date[2] or ('12' if latest else '01'), date[3] or ('31' if latest else '01')))
@@ -363,7 +363,7 @@ def replace_track(bid: str, body: ReplaceTrack, x_token: Optional[str] = Header(
         if not match or match['id'] != body.match or match.get('revision', 0) != body.revision:
             raise HTTPException(409, 'Матч изменился. Обновите страницу.')
         round_state = state['rounds'][-1]
-        if round_state['number'] != 1:
+        if not state.get('rotation') and round_state['number'] != 1:
             raise HTTPException(409, 'Замена доступна только в первом раунде.')
         votes = connection.execute(
             'SELECT 1 FROM votes WHERE battle=? AND match=? LIMIT 1', (bid, match['id'])
@@ -383,6 +383,17 @@ def replace_track(bid: str, body: ReplaceTrack, x_token: Optional[str] = Header(
                 else artist and artist in track['artistIds']
             )
         ]
+        chronological = state.get('rotation') == 'oldest'
+        if chronological and round_state['number'] > 1:
+            previous_round = state['rounds'][-2]
+            previous_ids = set(previous_round['byes'])
+            previous_ids.update(entry[side] for entry in previous_round['matches'] for side in ('a', 'b'))
+            played = next((tracks[track_id] for track_id in previous_ids
+                           if tracks[track_id].get('entrantId') == previous['entrantId']), {})
+            latest = date_bound(played, True)
+            candidates = [track for track in candidates if latest and date_bound(track, False) > latest]
+            if not candidates:
+                raise HTTPException(409, 'В запасе нет трека новее того, который играл в прошлом раунде.')
         if not candidates:
             raise HTTPException(409, 'В загруженном каталоге нет свободных треков этого исполнителя для замены.')
         solo = [
@@ -390,7 +401,10 @@ def replace_track(bid: str, body: ReplaceTrack, x_token: Optional[str] = Header(
             if not track.get('isCollaboration') and len(set(track['artistIds'])) == 1
             and not re.search(r'\b(?:feat\.?|ft\.?|featuring)\s', track['title'] + ' ' + track['artist'], re.I)
         ]
-        choices = opening_choices(candidates) if state.get('rotation') == 'oldest' else solo or candidates
+        if chronological:
+            choices = opening_choices(candidates) if round_state['number'] == 1 else candidates
+        else:
+            choices = solo or candidates
         replacement = {**secrets.choice(choices), 'replacementArtistId': artist}
         other_artists = set(opponent['artistIds'])
         round_state['internal'] += bool(other_artists.intersection(replacement['artistIds'])) - bool(other_artists.intersection(previous['artistIds']))

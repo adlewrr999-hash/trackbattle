@@ -36,7 +36,7 @@ function allTracks(t) {
 function replaceTrack(t, side, reserves = t.reserves ?? [], random = Math.random) {
     const round = t.rounds.at(-1);
     const match = round.matches.find(item => item.score === null);
-    if (round.number !== 1 || !match || t.champion || t.community || !['a', 'b'].includes(side)) {
+    if ((!t.rotation && round.number !== 1) || !match || t.champion || t.community || !['a', 'b'].includes(side)) {
         throw Error('Этот трек нельзя заменить.');
     }
     const tracks = allTracks(t);
@@ -44,13 +44,22 @@ function replaceTrack(t, side, reserves = t.reserves ?? [], random = Math.random
     const opponent = tracks.find(track => track.id === match[side === 'a' ? 'b' : 'a']);
     const artist = previous.replacementArtistId || previous.sourceArtists?.[0] || previous.artistIds[0];
     const used = new Set(tracks.map(track => track.id));
-    const candidates = reserves.filter(track => !used.has(track.id) && (t.rotation
+    let candidates = reserves.filter(track => !used.has(track.id) && (t.rotation
         ? track.entrantId === previous.entrantId
         : artist && track.artistIds.includes(artist)));
+    const chronological = t.rotation === 'oldest';
+    if (chronological && round.number > 1) {
+        const previousRound = t.rounds.at(-2);
+        const previousIds = new Set([...previousRound.byes, ...previousRound.matches.flatMap(item=>[item.a,item.b])]);
+        const played = tracks.find(track=>track.entrantId===previous.entrantId && previousIds.has(track.id));
+        const latest = dateBound(played,true);
+        candidates = latest ? candidates.filter(track=>dateBound(track,false)>latest) : [];
+        if (!candidates.length) throw Error('В запасе нет трека новее того, который играл в прошлом раунде.');
+    }
     if (!candidates.length) throw Error('В загруженном каталоге нет свободных треков этого исполнителя для замены.');
     const solo = candidates.filter(track => !track.isCollaboration && new Set(track.artistIds).size === 1 &&
         !/\b(?:feat\.?|ft\.?|featuring)\s/i.test(track.title + ' ' + track.artist));
-    const choices = t.rotation === 'oldest' ? openingChoices(candidates) : solo.length ? solo : candidates;
+    const choices = chronological ? (round.number === 1 ? openingChoices(candidates) : candidates) : solo.length ? solo : candidates;
     const replacement = {...choices[Math.floor(random() * choices.length)], replacementArtistId:artist};
     round.internal += Number(conflict(replacement, opponent)) - Number(conflict(previous, opponent));
     round.replaced = true;
@@ -61,7 +70,7 @@ function replaceTrack(t, side, reserves = t.reserves ?? [], random = Math.random
 }
 
 function dateBound(track, latest) {
-    const date = track.date?.match(/^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/);
+    const date = track?.date?.match(/^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?$/);
     if (!date) return '';
     return [date[1],date[2] || (latest ? '12' : '01'),date[3] || (latest ? '31' : '01')].join('-');
 }

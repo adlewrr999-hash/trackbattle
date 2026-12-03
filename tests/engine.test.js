@@ -89,6 +89,7 @@ console.log('Featured entry uses its assigned artist and takes a solo before ano
         {...t,id:'older-'+t.id,date:'2018'},
         {...t,id:'same-year-'+t.id,date:'2020-06-05'},
         {...t,id:'newer-'+t.id,date:'2021'},
+        {...t,id:'newest-'+t.id,date:'2022'},
         {...t,id:'unknown-'+t.id,date:''},
     ]);
     const battle = E.create(first,4,false,'Random chronology');
@@ -104,8 +105,12 @@ console.log('Featured entry uses its assigned artist and takes a solo before ano
     E.advance(battle,70);
     const final = battle.rounds[1].matches[0];
     const finalists = E.allTracks(battle).filter(t=>[final.a,final.b].includes(t.id));
-    assert(finalists.find(t=>t.entrantId===otherWinner).id.startsWith('newer-'));
+    assert(Number(finalists.find(t=>t.entrantId===otherWinner).date)>2020);
     assert(finalists.find(t=>t.entrantId===swapped.entrantId).date > swapped.date);
-    assert.throws(()=>E.replaceTrack(battle,'a'),/нельзя заменить/);
+    const side = finalists.find(t=>t.id===final.a).entrantId===otherWinner ? 'a' : 'b';
+    const replaced = E.replaceTrack(battle,side,reserves,()=>0);
+    assert.equal(replaced.entrantId,otherWinner);
+    assert(Number(replaced.date)>2020);
+    assert.throws(()=>E.replaceTrack(battle,side),/нет трека новее/);
 }
-console.log('Artist swap works in round one, and chronology excludes older, same-year, and undated tracks: PASS');
+console.log('Artist swaps work in every round and exclude older, same-year, and undated tracks: PASS');
