@@ -279,3 +279,17 @@ def test_recent_releases_returns_most_recent_first():
         response = client.get(address)
     assert response.status_code == 200
     assert [release['id'] for release in response.json()['releases']] == ['new', 'old', 'undated']
+
+
+def test_spotify_artist_link_uses_public_metadata_without_credentials(monkeypatch):
+    monkeypatch.delenv('SPOTIFY_CLIENT_ID', raising=False)
+    artist_id = 'ABCDEFGHIJKLMNOPQRSTUV'
+    url = f'https://open.spotify.com/intl-ru/artist/{artist_id}?si=example'
+    with patch.object(server.extra_catalog, 'json_request', return_value={'title': 'Example Artist'}) as fetch:
+        response = client.post('/api/spotify/artists', json={'url': url})
+        invalid = client.post('/api/spotify/artists', json={'url': f'https://example.com/artist/{artist_id}'})
+    assert response.json() == {'artists': [{'id': artist_id, 'name': 'Example Artist'}]}
+    assert invalid.status_code == 422
+    fetch.assert_called_once_with('https://open.spotify.com/oembed', params={
+        'url': f'https://open.spotify.com/artist/{artist_id}',
+    })

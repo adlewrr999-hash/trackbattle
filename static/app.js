@@ -61,8 +61,8 @@ function home() {
     app.innerHTML = `<div class="studio-top"><form id="search-form" class="search"><input id="search" type="search" aria-label="Поиск исполнителя" placeholder="Поиск исполнителя…" value="${esc(searchTerm)}" required><button class="primary">Найти</button></form><span class="studio-wordmark">TrackBattle</span></div>
     <header class="dashboard-title"><h1>${artistCup?'Турнир исполнителей':'Турнир треков'}</h1></header>
     <div class="dashboard-feature">${hero()}<section class="panel search-panel"><h2>Исполнители</h2><div id="results">${resultsHtml()}</div>
-    <p class="muted search-empty" ${searchResults.length?'hidden':''}>Найди артиста по имени или добавь ссылку на Яндекс Музыку.</p><div class="search-panel-tools"><form id="yandex-import" class="search collection-import"><input name="url" type="url" aria-label="Ссылка на коллекцию Яндекс Музыки" placeholder="Ссылка Яндекс Музыки" required value="${esc(importUrl)}"><button>Импортировать</button>${importNeedsName?'<input name="artist-name" aria-label="Имя артиста" placeholder="Имя артиста, например mightymason" maxlength="150" required>':''}</form><p id="import-status" class="muted" role="status">${esc(importStatus)}</p><div class="actions artist-tools"><button id="manual-artist">+ Добавить вручную</button></div></div></section></div>
-    <div class="layout dashboard-layout"><div><section class="panel lineup-panel"><div class="section-top"><h2>Участники</h2><span class="chip">${draft.artists.length} выбрано</span></div><div class="artists-grid">${draft.artists.length?draft.artists.map((a,i)=>`<div class="artist"><div class="avatar">${esc(a.name.slice(0,2).toUpperCase())}</div><div class="grow"><strong>${esc(a.name)}</strong><small>${esc(a.detail||a.source||'Пользовательский артист')}${a.yandexUrl?` · <a href="${esc(a.yandexUrl)}" rel="noopener noreferrer" target="_blank">Яндекс Музыка ↗</a>`:''}</small></div><button data-delartist="${i}" aria-label="Удалить">×</button></div>${draft.mode==='individual'?`<div class="artist-settings"><input type="number" min="1" max="1024" aria-label="Квота" placeholder="Треков" data-aquota="${i}" value="${a.quota||16}"><input type="number" aria-label="От года" placeholder="От года" data-afrom="${i}" value="${esc(a.from||'')}"><input type="number" aria-label="До года" placeholder="До года" data-ato="${i}" value="${esc(a.to||'')}"></div>`:''}`).join(''):'<div class="empty">Добавь первого исполнителя</div>'}</div></section><section class="panel catalog-panel"><div class="section-top"><h2>Дискографии</h2><span class="chip">${draft.tracks.length} записей</span></div><p class="muted">Загрузи треки выбранных артистов или добавь свои.</p><div class="actions"><button id="load" ${!draft.artists.length||loading?'disabled':''}>Загрузить дискографии</button><button id="archive" ${!draft.artists.length||loading?'disabled':''}>Поиск редких записей</button><button id="custom">+ Свой трек</button><button id="cancel-load" ${loading?'':'hidden'}>Прервать загрузку</button></div><div id="load-status" class="notice" role="status" ${catalogStatus?'':'hidden'}>${esc(catalogStatus)}</div>${draft.loaded?'<p class="muted">Каталог обновлён. Можно повторить запрос или добавить записи вручную.</p>':''}</section><section class="panel filter-panel"><h2>Фильтры каталога</h2><label class="solo-filter"><input type="checkbox" id="soloOnly" ${draft.soloOnly?'checked':''}> Без фитов</label><div class="field"><label>Период (годы)</label><div class="two"><input id="from" type="number" placeholder="От" value="${esc(draft.from)}"><input id="to" type="number" placeholder="До" value="${esc(draft.to)}"></div><label style="margin-top:8px"><input type="checkbox" id="unknown" ${draft.unknown?'checked':''}> Включать неизвестные даты</label></div><div class="field"><label>Категории</label><div class="checks">${Object.entries(cat).map(([v,l])=>`<label><input type="checkbox" data-type="${v}" ${draft.types.includes(v)?'checked':''}> ${l}</label>`).join('')}</div></div></section></div><section class="panel sticky"><h2>Настройки сетки</h2><div class="field"><label>Название турнира</label><input id="name" placeholder="Мой музыкальный турнир" value="${esc(draft.name)}"></div><div ${artistCup?'hidden':''}><div class="field"><label>Размер сетки</label><div class="slots">${bracketSizes.map(n=>`<button data-slot="${n}" class="${draft.slots===n?'on':''}">${n}</button>`).join('')}</div></div><div class="field"><label>Количество треков</label><select id="mode">${[['all','Вся доступная дискография'],['equal','Поровну по исполнителям'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([v,l])=>`<option value="${v}" ${draft.mode===v?'selected':''}>${l}</option>`).join('')}</select>${draft.mode==='fixed'?`<input style="margin-top:7px" id="quota" type="number" min="1" max="1024" value="${draft.quota}">`:''}</div><div class="field"><label>Отбор при избытке</label><select id="selection">${[['random','Случайный'],['new','Сначала новые'],['old','Сначала старые'],['album','Равномерно по релизам'],['manual','Вручную в предпросмотре']].map(([v,l])=>`<option value="${v}" ${draft.selection===v?'selected':''}>${l}</option>`).join('')}</select></div></div>
+    <p class="muted search-empty" ${searchResults.length?'hidden':''}>Найди артиста по имени или вставь ссылку на Яндекс Музыку или Spotify.</p><div class="search-panel-tools"><form id="artist-link-import" class="search collection-import"><input name="url" type="url" aria-label="Ссылка на артиста или коллекцию" placeholder="Ссылка Яндекс Музыки или Spotify" required value="${esc(importUrl)}"><button>Импортировать</button>${importNeedsName?'<input name="artist-name" aria-label="Имя артиста" placeholder="Имя артиста, например mightymason" maxlength="150" required>':''}</form><p id="import-status" class="muted" role="status">${esc(importStatus)}</p><div class="actions artist-tools"><button id="manual-artist">+ Добавить вручную</button></div></div></section></div>
+    <div class="layout dashboard-layout"><div><section class="panel lineup-panel"><div class="section-top"><h2>Участники</h2><span class="chip">${draft.artists.length} выбрано</span></div><div class="artists-grid">${draft.artists.length?draft.artists.map((a,i)=>`<div class="artist"><div class="avatar">${esc(a.name.slice(0,2).toUpperCase())}</div><div class="grow"><strong>${esc(a.name)}</strong><small>${esc(a.detail||a.source||'Пользовательский артист')}${a.yandexUrl?` · <a href="${esc(a.yandexUrl)}" rel="noopener noreferrer" target="_blank">Яндекс Музыка ↗</a>`:''}${a.spotifyUrl?` · <a href="${esc(a.spotifyUrl)}" rel="noopener noreferrer" target="_blank">Spotify ↗</a>`:''}</small></div><button data-delartist="${i}" aria-label="Удалить">×</button></div>${draft.mode==='individual'?`<div class="artist-settings"><input type="number" min="1" max="1024" aria-label="Квота" placeholder="Треков" data-aquota="${i}" value="${a.quota||16}"><input type="number" aria-label="От года" placeholder="От года" data-afrom="${i}" value="${esc(a.from||'')}"><input type="number" aria-label="До года" placeholder="До года" data-ato="${i}" value="${esc(a.to||'')}"></div>`:''}`).join(''):'<div class="empty">Добавь первого исполнителя</div>'}</div></section><section class="panel catalog-panel"><div class="section-top"><h2>Дискографии</h2><span class="chip">${draft.tracks.length} записей</span></div><p class="muted">Загрузи треки выбранных артистов или добавь свои.</p><div class="actions"><button id="load" ${!draft.artists.length||loading?'disabled':''}>Загрузить дискографии</button><button id="archive" ${!draft.artists.length||loading?'disabled':''}>Поиск редких записей</button><button id="custom">+ Свой трек</button><button id="cancel-load" ${loading?'':'hidden'}>Прервать загрузку</button></div><div id="load-status" class="notice" role="status" ${catalogStatus?'':'hidden'}>${esc(catalogStatus)}</div>${draft.loaded?'<p class="muted">Каталог обновлён. Можно повторить запрос или добавить записи вручную.</p>':''}</section><section class="panel filter-panel"><h2>Фильтры каталога</h2><label class="solo-filter"><input type="checkbox" id="soloOnly" ${draft.soloOnly?'checked':''}> Без фитов</label><div class="field"><label>Период (годы)</label><div class="two"><input id="from" type="number" placeholder="От" value="${esc(draft.from)}"><input id="to" type="number" placeholder="До" value="${esc(draft.to)}"></div><label style="margin-top:8px"><input type="checkbox" id="unknown" ${draft.unknown?'checked':''}> Включать неизвестные даты</label></div><div class="field"><label>Категории</label><div class="checks">${Object.entries(cat).map(([v,l])=>`<label><input type="checkbox" data-type="${v}" ${draft.types.includes(v)?'checked':''}> ${l}</label>`).join('')}</div></div></section></div><section class="panel sticky"><h2>Настройки сетки</h2><div class="field"><label>Название турнира</label><input id="name" placeholder="Мой музыкальный турнир" value="${esc(draft.name)}"></div><div ${artistCup?'hidden':''}><div class="field"><label>Размер сетки</label><div class="slots">${bracketSizes.map(n=>`<button data-slot="${n}" class="${draft.slots===n?'on':''}">${n}</button>`).join('')}</div></div><div class="field"><label>Количество треков</label><select id="mode">${[['all','Вся доступная дискография'],['equal','Поровну по исполнителям'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([v,l])=>`<option value="${v}" ${draft.mode===v?'selected':''}>${l}</option>`).join('')}</select>${draft.mode==='fixed'?`<input style="margin-top:7px" id="quota" type="number" min="1" max="1024" value="${draft.quota}">`:''}</div><div class="field"><label>Отбор при избытке</label><select id="selection">${[['random','Случайный'],['new','Сначала новые'],['old','Сначала старые'],['album','Равномерно по релизам'],['manual','Вручную в предпросмотре']].map(([v,l])=>`<option value="${v}" ${draft.selection===v?'selected':''}>${l}</option>`).join('')}</select></div></div>
     ${artistCup?`<div class="field"><label for="artist-slots">Размер сетки</label>
     <select id="artist-slots"><option value="0" ${artistSlots===0?'selected':''}>Авто</option>
     ${bracketSizes.map(size=>`<option value="${size}" ${artistSlots===size?'selected':''}>${size} мест</option>`).join('')}</select>
@@ -156,6 +156,15 @@ let importStatus = '';
 let importUrl = '';
 let importNeedsName = false;
 
+function directSpotifyArtistId(url) {
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol === 'https:' && parsed.host === 'open.spotify.com') {
+            return parsed.pathname.match(/^\/(?:intl-[a-zA-Z-]+\/)?artist\/([A-Za-z0-9]{22})\/?$/)?.[1];
+        }
+    } catch {}
+}
+
 function directYandexArtistId(url) {
     try {
         const parsed = new URL(url);
@@ -173,7 +182,8 @@ async function importCollection(event) {
     const form = new FormData(event.currentTarget);
     const url = form.get('url').trim();
     const suppliedName = form.get('artist-name')?.trim();
-    const artistId = directYandexArtistId(url);
+    const spotifyId = directSpotifyArtistId(url);
+    const artistId = spotifyId || directYandexArtistId(url);
     importUrl = url;
     importNeedsName = false;
     importing = true;
@@ -182,48 +192,45 @@ async function importCollection(event) {
         const output = $('#import-status');
         if (output) output.textContent = message;
     }
-    status('Читаю открытую коллекцию…');
+    status(spotifyId ? 'Читаю профиль Spotify…' : 'Читаю открытую страницу Яндекс Музыки…');
     try {
         const artists = suppliedName && artistId
             ? [{id:artistId, name:suppliedName}]
-            : (await api('/api/yandex/artists', {url})).artists;
+            : (await api(spotifyId ? '/api/spotify/artists' : '/api/yandex/artists', {url})).artists;
         let added = 0;
         let unresolved = 0;
         for (const artist of artists) {
             if (draft !== target) break;
             status(`Добавлено: ${added}. Ищу ${artist.name} в MusicBrainz…`);
             const name = normalized(artist.name);
-            if (target.artists.some(item => normalized(item.name) === name)) continue;
-            let match;
-            for (const endpoint of ['/api/artists', '/api/genius/search']) {
-                try {
-                    const results = await api(endpoint + '?q=' + encodeURIComponent(artist.name));
-                    const matches = results.artists.filter(item => normalized(item.name) === name);
-                    if (matches.length === 1) {
-                        match = matches[0];
-                        break;
-                    }
-                } catch {
-                    // A second catalog may still be available.
-                }
-                if (draft !== target) break;
-            }
-            if (draft !== target) break;
-            const yandexUrl = 'https://music.yandex.ru/artist/' + artist.id;
-            if (match) {
-                if (!target.artists.some(item => item.id === match.id)) {
-                    target.artists.push({...match, yandexUrl, quota:16});
-                    added++;
-                }
+            const source = spotifyId ? 'Spotify' : 'Яндекс Музыка';
+            const key = spotifyId ? 'spotify' : 'yandex';
+            const linked = {id:key + '-' + artist.id,name:artist.name,source};
+            const profile = spotifyId ? {spotifyUrl:'https://open.spotify.com/artist/' + artist.id}
+                : {yandexUrl:'https://music.yandex.ru/artist/' + artist.id};
+            const existing = target.artists.find(item => normalized(item.name) === name);
+            if (existing) {
+                Object.assign(existing, profile);
+                existing.catalogs = [...new Map([...(existing.catalogs ?? [existing]), linked]
+                    .map(({id,name,source,detail}) => [id,{id,name,source,detail}])).values()];
                 continue;
             }
-            if (draft === target) {
-                target.artists.push({id:'yandex-'+artist.id, name:artist.name, detail:'Яндекс Музыка', yandexUrl, quota:16});
-                added++;
-                unresolved++;
-            }
+            const groups = await discoverArtists(artist.name);
+            if (draft !== target) break;
+            const catalogs = groups.flatMap(group => {
+                if (group.source === source) return [];
+                const matches = group.artists.filter(item => normalized(item.name) === name);
+                return matches.length === 1 ? matches : [];
+            });
+            const primary = catalogs[0] ?? linked;
+            if (target.artists.some(item=>item.id===primary.id)) continue;
+            const linkedCatalogs = spotifyId && groups.find(group=>group.source==='Spotify')?.configured===false && catalogs.length
+                ? catalogs : [...catalogs,linked];
+            target.artists.push({...primary,...profile,catalogs:linkedCatalogs,quota:16});
+            added++;
+            if (!catalogs.length) unresolved++;
         }
-        status(`Добавлено: ${added}.` + (unresolved ? ` Для ${unresolved} исполнителей загрузка пойдёт с открытой страницы Яндекс Музыки.` : ''));
+        status(`Добавлено: ${added}.` + (unresolved ? ` Для ${unresolved} исполнителей пока доступен только источник по ссылке. Подробности будут при загрузке дискографий.` : ''));
     } catch (error) {
         importNeedsName = Boolean(artistId);
         status(importNeedsName ? 'Не удалось прочитать имя. Введи имя артиста и снова нажми «Импортировать».' : error.message);
@@ -234,7 +241,7 @@ async function importCollection(event) {
 }
 
 function bindHome(){
-$('#yandex-import').onsubmit=importCollection;
+$('#artist-link-import').onsubmit=importCollection;
 $('#rotation-order')?.addEventListener('change', event => { rotationOrder = event.target.value; });
 $('#artist-slots')?.addEventListener('change', event => { artistSlots = Number(event.target.value); });
  $('#search-form').onsubmit=e=>{e.preventDefault();doSearch()};$('#prev-search')?.addEventListener('click',()=>doSearch(Math.max(0,searchOffset-25)));$('#next-search')?.addEventListener('click',()=>doSearch(searchOffset+25));document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{draft.artists.push({...searchResults[+b.dataset.add],quota:16});home();toast('Исполнитель добавлен. Нажми «Загрузить дискографии».')});document.querySelectorAll('[data-delartist]').forEach(b=>b.onclick=()=>{let a=draft.artists.splice(+b.dataset.delartist,1)[0];draft.tracks=draft.tracks.filter(t=>!t.sourceArtists?.includes(a.id)||draft.artists.some(z=>t.artistIds.includes(z.id)||t.sourceArtists.includes(z.id)));home()});$('#manual-artist').onclick=()=>{let n=prompt('Имя исполнителя');if(n?.trim()){draft.artists.push({id:'manual-'+id(),name:n.trim(),quota:16,detail:'Добавлен вручную'});home()}};$('#demo').onclick=demo;$('#load').onclick=()=>loadCatalog(false);$('#archive').onclick=()=>loadCatalog(true);$('#custom').onclick=custom;$('#cancel-load').onclick=()=>catalogRequest?.abort();
@@ -575,7 +582,10 @@ function startPoll() {
 }
 function curMatch(t){return t.rounds.at(-1).matches.find(x=>x.score===null)}
 function track(tid){return E.allTracks(active).find(x=>x.id===tid)||{title:'Неизвестный трек',artist:'—'}}
-function links(t){let q=encodeURIComponent(t.artist+' '+t.title),l=[['Яндекс','https://music.yandex.ru/search?text='+q],['Spotify','https://open.spotify.com/search/'+q],['YouTube','https://www.youtube.com/results?search_query='+q]];if(safeUrl(t.url))l.push(['Источник',safeUrl(t.url)]);return l.map(([n,u])=>`<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${n} ↗</a>`).join('')}
+function youtubeSearch(trackData) {
+    const query = encodeURIComponent(trackData.artist + ' ' + trackData.title);
+    return 'https://www.youtube.com/results?search_query=' + query;
+}
 const recordingId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
 function youtubePlayer(url) {
@@ -608,9 +618,8 @@ function showPlayer(output, player, title) {
 }
 
 function showPlayerLinkForm(output, trackData) {
-    const query = encodeURIComponent(trackData.artist + ' ' + trackData.title);
     output.innerHTML = `<p>Нужна ссылка на видео, чтобы включить YouTube-плеер.</p>
-        <a href="https://www.youtube.com/results?search_query=${query}" target="_blank" rel="noopener noreferrer">Найти запись на YouTube ↗</a>
+        <a href="${youtubeSearch(trackData)}" target="_blank" rel="noopener noreferrer">Найти запись на YouTube ↗</a>
         <form class="search player-link"><input type="url" required aria-label="Ссылка на видео YouTube" placeholder="https://youtu.be/…"><button>Включить</button></form>
         <p class="player-status" role="status"></p>`;
     output.querySelector('form').onsubmit = event => {
@@ -718,7 +727,7 @@ function card(t,right,replaceable) {
             <div class="track-caption"><h2>${esc(t.title)}</h2><p>${esc(artist)}</p>${releaseInfo?`<small>${esc(releaseInfo)}</small>`:''}</div>
             ${replaceable?`<button class="replace-track" type="button" aria-label="Заменить трек: ${esc(t.title)}" title="Случайный трек того же исполнителя" data-replace="${right?'b':'a'}">×</button>`:''}
         </div>
-        <div class="links"><button type="button" data-listen>Слушать здесь</button>${links(t)}</div>
+        <div class="links"><button type="button" data-listen>Слушать на YouTube</button></div>
         <div class="player" aria-live="polite"></div>
     </article>`;
 }
@@ -844,7 +853,7 @@ function battle() {
         ${battleProgress(t, round)}
         ${finalTrack?`<section class="panel final"><div class="trophy">♜</div><div class="eyebrow">ПОБЕДИТЕЛЬ ТУРНИРА</div>
             <h1>${esc(finalTrack.entrantName||finalTrack.title)}</h1><h2>${esc(t.rotation?finalTrack.title:finalTrack.artist)}</h2>
-            <p>${progress(t)} матчей · ${t.rounds.length} раундов</p><div class="actions" style="justify-content:center">${links(finalTrack)}</div>
+            <p>${progress(t)} матчей · ${t.rounds.length} раундов</p><div class="actions" style="justify-content:center"><a href="${youtubeSearch(finalTrack)}" target="_blank" rel="noopener noreferrer">Найти на YouTube ↗</a></div>
         </section>${stats(t)}`:match?`
         <div class="versus">${card(track(match.a),false,replaceable)}
             <div class="arena-center"><div class="vs-ring" aria-hidden="true">VS</div><span class="victory-label" role="status" hidden>Победитель</span></div>

@@ -28,6 +28,32 @@ def import_yandex(body: CollectionLink):
     return {'artists': collection_artists(body.url)}
 
 
+@app.post('/api/spotify/artists')
+def import_spotify(body: CollectionLink):
+    try:
+        parts = urlsplit(body.url)
+        match = re.fullmatch(r'/(?:intl-[a-zA-Z-]+/)?artist/([A-Za-z0-9]{22})/?', parts.path)
+        valid = parts.scheme == 'https' and parts.netloc.lower() == 'open.spotify.com' and match
+    except ValueError:
+        valid = False
+    if not valid:
+        raise HTTPException(422, 'Вставь прямую ссылку на артиста в Spotify.')
+    artist_id = match[1]
+    url = f'https://open.spotify.com/artist/{artist_id}'
+    if extra_catalog.configured('spotify'):
+        try:
+            artist = extra_catalog.spotify('artists/' + artist_id, {})
+            if artist.get('name'):
+                return {'artists': [{'id': artist_id, 'name': artist['name']}]}
+        except HTTPException:
+            pass
+    metadata = extra_catalog.json_request('https://open.spotify.com/oembed', params={'url': url})
+    title = metadata.get('title')
+    if not isinstance(title, str) or not title.strip():
+        raise HTTPException(503, 'Spotify не показал имя артиста.')
+    return {'artists': [{'id': artist_id, 'name': title.strip()}]}
+
+
 @app.get('/api/recordings/{recording_id}/links')
 def recording_links(recording_id: uuid.UUID):
     data = mb(f'recording/{recording_id}', {'inc': 'url-rels'})
