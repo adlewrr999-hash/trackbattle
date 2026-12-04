@@ -8,6 +8,7 @@ from yandex_music import artist_page_name, collection_artists, public_page
 from urllib.parse import urlencode, urljoin, urlsplit
 import requests
 import networkx as nx
+import extra_catalog
 from fastapi import FastAPI, HTTPException, Header, Query
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -83,7 +84,7 @@ def cover_host(url):
 def cover_image(url: str = Query(max_length=1000)):
     # Only the catalog CDNs may be requested, including Archive redirects.
     origin = cover_host(url)
-    if origin not in {'images.genius.com', 'coverartarchive.org'}:
+    if origin not in {'images.genius.com', 'coverartarchive.org'} and not re.fullmatch(r'is[1-5]\.mzstatic\.com', origin or ''):
         raise HTTPException(422, 'Неизвестный источник обложки.')
     try:
         for _ in range(3):
@@ -140,6 +141,40 @@ def artists(q:str=Query(min_length=1,max_length=150),offset:int=Query(0,ge=0,le=
     term=q.replace('\\','\\\\').replace('"','\\"')
     d=mb('artist',{'query':f'artist:"{term}" OR alias:"{term}"','limit':25,'offset':offset})
     return {'total':d.get('count',0),'artists':[{'id':a['id'],'name':a['name'],'source':'MusicBrainz','detail':' · '.join(str(x) for x in [a.get('disambiguation'),a.get('type'),a.get('country'),a.get('life-span',{}).get('begin')] if x)} for a in d.get('artists',[])]}
+
+
+@app.get('/api/discovery/providers')
+def discovery_providers():
+    return {'providers': {provider: extra_catalog.configured(provider) for provider in extra_catalog.PROVIDERS}}
+
+
+@app.get('/api/discovery/{provider}/artists')
+def discovery_artists(provider: Literal['apple', 'spotify', 'youtube', 'vk'],
+                      q: str = Query(min_length=1, max_length=150)):
+    if not extra_catalog.configured(provider):
+        return {'artists': [], 'configured': False}
+    return {'artists': extra_catalog.search(provider, q.strip()), 'configured': True}
+
+
+@app.get('/api/discovery/{provider}/tracks')
+def discovery_tracks(provider: Literal['apple', 'spotify', 'youtube', 'vk'],
+                     key: str = Query(min_length=1, max_length=180),
+                     name: str = Query(min_length=1, max_length=150),
+                     offset: int = Query(0, ge=0, le=1000)):
+    if not extra_catalog.configured(provider):
+        raise HTTPException(503, 'Источник не настроен.')
+    if provider != 'vk' and not re.fullmatch(r'[A-Za-z0-9_-]+', key):
+        raise HTTPException(422, 'Некорректный идентификатор артиста.')
+    return extra_catalog.tracks(provider, key, name, offset)
+
+
+@app.get('/api/discovery/youtube/video')
+def youtube_video(artist: str = Query(min_length=1, max_length=500),
+                  title: str = Query(min_length=1, max_length=500)):
+    if not extra_catalog.configured('youtube'):
+        return {'urls': [], 'configured': False}
+    return {'urls': extra_catalog.matching_videos(artist, title), 'configured': True}
+
 
 def recording_page(query, offset):
     params = {'query': query, 'limit': 100, 'offset': offset}
@@ -226,6 +261,8 @@ class Track(BaseModel):
     aliases: str = Field('', max_length=500)
     length: int | None = Field(default=None, ge=0)
     releaseIds: list[str] = Field(default_factory=list, max_length=100)
+    sources: list[str] = Field(default_factory=list, max_length=12)
+    urls: list[str] = Field(default_factory=list, max_length=30)
     coverUrl: str = Field('', max_length=1000)
     isCollaboration: bool = False
     replacementArtistId: str = Field('', max_length=150)
