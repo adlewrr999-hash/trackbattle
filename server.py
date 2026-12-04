@@ -175,7 +175,7 @@ def discovery_providers():
 
 
 @app.get('/api/discovery/{provider}/artists')
-def discovery_artists(provider: Literal['apple', 'spotify', 'youtube', 'vk'],
+def discovery_artists(provider: Literal['apple', 'spotify', 'youtube', 'vk', 'soundcloud'],
                       q: str = Query(min_length=1, max_length=150)):
     if not extra_catalog.configured(provider):
         return {'artists': [], 'configured': False}
@@ -183,13 +183,14 @@ def discovery_artists(provider: Literal['apple', 'spotify', 'youtube', 'vk'],
 
 
 @app.get('/api/discovery/{provider}/tracks')
-def discovery_tracks(provider: Literal['apple', 'spotify', 'youtube', 'vk'],
+def discovery_tracks(provider: Literal['apple', 'spotify', 'youtube', 'vk', 'soundcloud'],
                      key: str = Query(min_length=1, max_length=180),
                      name: str = Query(min_length=1, max_length=150),
                      offset: int = Query(0, ge=0, le=1000)):
     if not extra_catalog.configured(provider):
         raise HTTPException(503, 'Источник не настроен.')
-    if provider != 'vk' and not re.fullmatch(r'[A-Za-z0-9_-]+', key):
+    id_pattern = r'(?:soundcloud:users:)?[0-9]+' if provider == 'soundcloud' else r'[A-Za-z0-9_-]+'
+    if provider != 'vk' and not re.fullmatch(id_pattern, key):
         raise HTTPException(422, 'Некорректный идентификатор артиста.')
     return extra_catalog.tracks(provider, key, name, offset)
 
@@ -200,6 +201,14 @@ def youtube_video(artist: str = Query(min_length=1, max_length=500),
     if not extra_catalog.configured('youtube'):
         return {'urls': [], 'configured': False}
     return {'urls': extra_catalog.matching_videos(artist, title), 'configured': True}
+
+
+@app.get('/api/discovery/soundcloud/audio')
+def soundcloud_audio(artist: str = Query(min_length=1, max_length=500),
+                     title: str = Query(min_length=1, max_length=500)):
+    if not extra_catalog.configured('soundcloud'):
+        return {'urls': [], 'configured': False}
+    return {'urls': extra_catalog.soundcloud_matches(artist, title), 'configured': True}
 
 
 def recording_page(query, offset):

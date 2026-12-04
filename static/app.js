@@ -75,7 +75,7 @@ function resultsHtml(){return searchResults.length?`<div class="scroll" style="m
 const discoverySources = [
     ['MusicBrainz', '/api/artists'], ['Яндекс Музыка', '/api/yandex/search'], ['Genius', '/api/genius/search'],
     ['Apple Music', '/api/discovery/apple/artists'], ['Spotify', '/api/discovery/spotify/artists'],
-    ['YouTube', '/api/discovery/youtube/artists'], ['VK Музыка', '/api/discovery/vk/artists'],
+    ['YouTube', '/api/discovery/youtube/artists'], ['SoundCloud', '/api/discovery/soundcloud/artists'], ['VK Музыка', '/api/discovery/vk/artists'],
 ];
 async function discoverArtists(query, signal) {
     return Promise.all(discoverySources.map(async ([source, path]) => {
@@ -331,7 +331,7 @@ async function loadCatalog(archive) {
             for (const catalog of catalogs) {
                 let offset = 0, geniusPage = 1, count = 0;
                 const fromGenius = catalog.id.startsWith('genius-');
-                const extra = /^(apple|spotify|youtube|vk)-(.+)$/.exec(catalog.id);
+                const extra = /^(apple|spotify|youtube|vk|soundcloud)-(.+)$/.exec(catalog.id);
                 try {
                     while (draft === target && target.artists.some(item=>item.id===artist.id)) {
                         const path = extra
@@ -603,6 +603,37 @@ function youtubePlayer(url) {
     return null;
 }
 
+function soundcloudPlayer(url) {
+    try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'https:' || !['soundcloud.com','www.soundcloud.com'].includes(parsed.host)
+            || !/^\/[^/]+\/[^/]+\/?$/.test(parsed.pathname)) return null;
+        const href = parsed.origin + parsed.pathname;
+        return {label:'SoundCloud', href, src:'https://w.soundcloud.com/player/?url=' + encodeURIComponent(href)};
+    } catch { return null; }
+}
+
+function trackSearch(base, trackData) {
+    return base + encodeURIComponent(trackData.artist + ' ' + trackData.title);
+}
+
+function geniusTrackLink(trackData) {
+    for (const url of [trackData.url, ...(trackData.urls ?? [])]) {
+        try {
+            const parsed = new URL(url);
+            if (parsed.protocol === 'https:' && ['genius.com','www.genius.com'].includes(parsed.host)) return parsed.href;
+        } catch {}
+    }
+    return trackSearch('https://genius.com/search?q=', trackData);
+}
+
+const matchPlayers = {
+    youtube: {name:'YouTube', parse:youtubePlayer, search:youtubeSearch, example:'https://youtu.be/…', path:'youtube/video'},
+    soundcloud: {name:'SoundCloud', parse:soundcloudPlayer,
+        search:trackData=>trackSearch('https://soundcloud.com/search/sounds?q=', trackData),
+        example:'https://soundcloud.com/артист/трек', path:'soundcloud/audio'},
+};
+
 function showPlayer(output, player, title) {
     const frame = document.createElement('iframe');
     frame.title = player.label + ' — ' + title;
@@ -617,26 +648,26 @@ function showPlayer(output, player, title) {
     output.replaceChildren(frame, link);
 }
 
-function showPlayerLinkForm(output, trackData) {
-    output.innerHTML = `<p>Нужна ссылка на видео, чтобы включить YouTube-плеер.</p>
-        <a href="${youtubeSearch(trackData)}" target="_blank" rel="noopener noreferrer">Найти запись на YouTube ↗</a>
-        <form class="search player-link"><input type="url" required aria-label="Ссылка на видео YouTube" placeholder="https://youtu.be/…"><button>Включить</button></form>
+function showPlayerLinkForm(output, trackData, service) {
+    output.innerHTML = `<p>Вставь прямую ссылку на запись в ${service.name}, чтобы включить плеер.</p>
+        <a href="${service.search(trackData)}" target="_blank" rel="noopener noreferrer">Найти запись в ${service.name} ↗</a>
+        <form class="search player-link"><input type="url" required aria-label="Ссылка на запись в ${service.name}" placeholder="${service.example}"><button>Включить</button></form>
         <p class="player-status" role="status"></p>`;
     output.querySelector('form').onsubmit = event => {
         event.preventDefault();
-        const player = youtubePlayer(output.querySelector('input').value);
+        const player = service.parse(output.querySelector('input').value);
         if (player) showPlayer(output, player, trackData.title);
-        else output.querySelector('.player-status').textContent = 'Вставь прямую ссылку на видео YouTube.';
+        else output.querySelector('.player-status').textContent = 'Нужна прямая ссылка на запись в ' + service.name + '.';
     };
 }
 
-async function mountPlayer(card, trackData) {
-    const button = card.querySelector('[data-listen]');
+async function mountPlayer(card, trackData, service) {
+    const buttons = card.querySelectorAll('[data-listen]');
     const output = card.querySelector('.player');
-    button.disabled = true;
-    output.textContent = 'Ищу видео на YouTube…';
+    buttons.forEach(button => button.disabled = true);
+    output.textContent = 'Ищу запись в ' + service.name + '…';
     try {
-        let player = [trackData.url, ...(trackData.urls ?? [])].map(youtubePlayer).find(Boolean);
+        let player = [trackData.url, ...(trackData.urls ?? [])].map(service.parse).find(Boolean);
         if (!player) {
             const genius = trackData.id.match(/^genius-song-(\d+)$/);
             const endpoint = genius ? '/api/genius/songs/' + genius[1]
@@ -644,14 +675,14 @@ async function mountPlayer(card, trackData) {
             const knownLinks = endpoint ? api(endpoint + '/links').catch(()=>({urls:[]})) : {urls:[]};
             const query = new URLSearchParams({artist:trackData.artist,title:trackData.title});
             const [known, search] = await Promise.all([
-                knownLinks, api('/api/discovery/youtube/video?' + query).catch(()=>({urls:[]})),
+                knownLinks, api('/api/discovery/' + service.path + '?' + query).catch(()=>({urls:[]})),
             ]);
-            player = [...known.urls,...search.urls].map(youtubePlayer).find(Boolean);
+            player = [...known.urls,...search.urls].map(service.parse).find(Boolean);
         }
         if (player) showPlayer(output, player, trackData.title);
-        else showPlayerLinkForm(output, trackData);
+        else showPlayerLinkForm(output, trackData, service);
     } finally {
-        button.disabled = false;
+        buttons.forEach(button => button.disabled = false);
     }
 }
 
@@ -727,13 +758,17 @@ function card(t,right,replaceable) {
             <div class="track-caption"><h2>${esc(t.title)}</h2><p>${esc(artist)}</p>${releaseInfo?`<small>${esc(releaseInfo)}</small>`:''}</div>
             ${replaceable?`<button class="replace-track" type="button" aria-label="Заменить трек: ${esc(t.title)}" title="Случайный трек того же исполнителя" data-replace="${right?'b':'a'}">×</button>`:''}
         </div>
-        <div class="links"><button type="button" data-listen>Слушать на YouTube</button></div>
+        <div class="links"><button type="button" data-listen="youtube">Слушать на YouTube</button>
+            <button type="button" data-listen="soundcloud">Слушать в SoundCloud</button>
+            <a href="${esc(geniusTrackLink(t))}" target="_blank" rel="noopener noreferrer">Открыть в Genius ↗</a></div>
         <div class="player" aria-live="polite"></div>
     </article>`;
 }
 
 function bindTrackCard(card, trackData) {
-    card.querySelector('[data-listen]').onclick = () => mountPlayer(card, trackData);
+    card.querySelectorAll('[data-listen]').forEach(button => {
+        button.onclick = () => mountPlayer(card, trackData, matchPlayers[button.dataset.listen]);
+    });
     const cover = card.querySelector('.track-cover');
     if (!cover) return;
     const reveal = () => {

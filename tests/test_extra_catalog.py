@@ -25,3 +25,13 @@ def test_video_matching_prioritizes_official_recording(monkeypatch):
     assert matching_videos('Artist', 'New Song') == [
         'https://www.youtube.com/watch?v=TRACK123456',
     ]
+
+
+def test_soundcloud_links_require_correct_artist_and_embeddable_track(monkeypatch):
+    from extra_catalog import soundcloud_matches
+
+    official = {'title': 'New Song', 'user': {'username': 'Artist'}, 'permalink_url': 'https://soundcloud.com/artist/song'}
+    rows = [official, {**official, 'user': {'username': 'Another Artist'}},
+            {**official, 'permalink_url': 'https://soundcloud.com/artist/private', 'embeddable_by': 'none'}]
+    monkeypatch.setattr('extra_catalog.soundcloud', lambda *_: {'collection': rows})
+    assert soundcloud_matches('Artist', 'New Song') == ['https://soundcloud.com/artist/song']

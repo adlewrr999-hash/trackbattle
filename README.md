@@ -77,6 +77,7 @@ TrackBattle проверяет MusicBrainz, открытые страницы Я
 |---|---|---|
 | Genius | `GENIUS_ACCESS_TOKEN` | Поиск и каталог песен |
 | YouTube | `YOUTUBE_API_KEY` | YouTube Data API v3, подбор видео для плеера, поиск каналов |
+| SoundCloud | `SOUNDCLOUD_CLIENT_ID`, `SOUNDCLOUD_CLIENT_SECRET` | Регистрация приложения SoundCloud, поиск артистов и публичных записей |
 | Spotify | `SPOTIFY_CLIENT_ID`, `SPOTIFY_CLIENT_SECRET` | Только метаданные поиска, если Spotify разрешил этому приложению соответствующий доступ |
 | VK Музыка | `VK_MUSIC_TOKEN` | Поиск с токеном приложения, которому VK разрешил метод `audio.search` |
 

@@ -3,18 +3,20 @@
 import os
 import re
 import time
+from urllib.parse import urlsplit
 from functools import lru_cache
 
 import requests
 from fastapi import HTTPException
 
 
-PROVIDERS = {'apple': 'Apple Music', 'spotify': 'Spotify', 'youtube': 'YouTube', 'vk': 'VK Музыка'}
+PROVIDERS = {'apple': 'Apple Music', 'spotify': 'Spotify', 'youtube': 'YouTube', 'vk': 'VK Музыка', 'soundcloud': 'SoundCloud'}
 
 
 def configured(provider):
     keys = {'spotify': ('SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'),
-            'youtube': ('YOUTUBE_API_KEY',), 'vk': ('VK_MUSIC_TOKEN',)}
+            'youtube': ('YOUTUBE_API_KEY',), 'vk': ('VK_MUSIC_TOKEN',),
+            'soundcloud': ('SOUNDCLOUD_CLIENT_ID', 'SOUNDCLOUD_CLIENT_SECRET')}
     return all(os.getenv(key) for key in keys.get(provider, ()))
 
 
@@ -60,6 +62,54 @@ def vk(q):
     return data.get('response', {}).get('items', [])
 
 
+@lru_cache(maxsize=2)
+def soundcloud_token(client_id, secret, window):
+    data = json_request('https://secure.soundcloud.com/oauth/token', method='POST',
+                        auth=(client_id, secret), data={'grant_type': 'client_credentials'},
+                        allow_redirects=False)
+    if not data.get('access_token'):
+        raise HTTPException(503, 'SoundCloud не выдал токен.')
+    return data['access_token']
+
+
+def soundcloud(path, params):
+    token = soundcloud_token(os.environ['SOUNDCLOUD_CLIENT_ID'], os.environ['SOUNDCLOUD_CLIENT_SECRET'],
+                             int(time.time() // 1500))
+    return json_request('https://api.soundcloud.com/' + path, params=params,
+                        headers={'Authorization': 'OAuth ' + token}, allow_redirects=False)
+
+
+def soundcloud_url(row):
+    url = row.get('permalink_url') or ''
+    try:
+        parts = urlsplit(url)
+        if parts.scheme == 'https' and parts.netloc in {'soundcloud.com', 'www.soundcloud.com'}:
+            if len(parts.path.strip('/').split('/')) == 2 and row.get('embeddable_by') != 'none':
+                return url
+    except ValueError:
+        pass
+    return ''
+
+
+def soundcloud_matches(artist, title):
+    def normalize(value):
+        return re.sub(r'[^\w]+', ' ', value.casefold()).strip()
+
+    credit = normalize(artist)
+    names = {normalize(title), normalize(artist + ' ' + title)}
+    rows = soundcloud('tracks', {'q': artist + ' ' + title, 'limit': 25, 'linked_partitioning': 'true'})
+    urls = []
+    for row in rows.get('collection', []):
+        user = row.get('user') or {}
+        metadata = row.get('publisher_metadata') or {}
+        credits = [user.get('username') or '', metadata.get('artist') or '']
+        if credit and credit in map(normalize, credits) and normalize(row.get('title') or '') in names:
+            url = soundcloud_url(row)
+            if url and url not in urls:
+                urls.append(url)
+    return urls
+
+
 def search(provider, q):
     if provider == 'apple':
         rows = json_request('https://itunes.apple.com/search', params={
@@ -72,6 +122,10 @@ def search(provider, q):
     elif provider == 'youtube':
         rows = youtube(q + ' official artist', 'channel')
         entries = [(row['id']['channelId'], row['snippet']['title'].removesuffix(' - Topic')) for row in rows]
+    elif provider == 'soundcloud':
+        rows = soundcloud('users', {'q': q, 'limit': 25, 'linked_partitioning': 'true'})
+        entries = [(row.get('urn') or str(row['id']), row['username'])
+                   for row in rows.get('collection', []) if row.get('username') and (row.get('urn') or row.get('id'))]
     else:
         entries = [(q, row['artist']) for row in vk(q) if row.get('artist', '').casefold() == q.casefold()]
     return [{'id': f'{provider}-{key}', 'name': name, 'source': PROVIDERS[provider]}
@@ -112,6 +166,21 @@ def tracks(provider, key, artist, offset):
                 'artistIds': [owner], 'sourceArtists': [owner], 'category': 'other',
                 'date': '', 'source': PROVIDERS[provider], **fields}
 
+    if provider == 'soundcloud':
+        data = soundcloud('users/' + key + '/tracks', {
+            'limit': 50, 'offset': offset, 'linked_partitioning': 'true',
+        })
+        rows = data.get('collection', [])
+        items = []
+        for row in rows:
+            url = soundcloud_url(row)
+            identifier = row.get('urn') or row.get('id')
+            if not url or not identifier or not row.get('title'):
+                continue
+            items.append(entry(identifier, row['title'], artist, url=url, length=row.get('duration'),
+                               date=(row.get('release_date') or '')[:10]))
+        return {'tracks': items, 'nextOffset': offset + len(rows) if data.get('next_href') and rows else None,
+                'total': len(items)}
     if provider == 'apple':
         rows = json_request('https://itunes.apple.com/lookup', params={
             'id': key, 'entity': 'song', 'limit': 200, 'sort': 'recent',
