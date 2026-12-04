@@ -48,6 +48,7 @@ function render(){
         }
     });
     if(viewPage==='archive')archive();
+    else if(viewPage==='library')artistLibrary();
     else if(inBuilder())home();else if(viewPage==='preview')preview();else if(viewPage==='community')community();else if(viewPage==='battle')battle();else if(viewPage==='history')history()}
 function hero() {
     return `<section class="hero">
@@ -1168,9 +1169,171 @@ function restoreRoute() {
         if (viewPage !== 'battle' || active?.id !== id) openCommunity(id);
     } else {
         const name = route === '#saved' ? 'archive' : route.slice(1);
-        const destination = name === 'battle' && active ? 'battle' : ['archive','community','home','artists','preview'].includes(name) ? name : 'home';
+        const destination = name === 'battle' && active ? 'battle' : ['archive','community','home','artists','preview','library'].includes(name) ? name : 'home';
         if (viewPage !== destination || !app.firstElementChild) page(destination);
     }
 }
 window.addEventListener('hashchange', restoreRoute);
+const libraryKey = 'tb-spotify-artists';
+
+function spotifyArtists(data) {
+    if (!Array.isArray(data?.artists)) throw Error('Выбери файл YourLibrary.json из архива данных Spotify.');
+    const entries = new Map();
+    for (const artist of data.artists) {
+        const match = /^(?:spotify:artist:|https:\/\/open\.spotify\.com\/artist\/)([a-zA-Z0-9]{22})(?:\?.*)?$/.exec(artist?.uri ?? '');
+        const name = typeof artist?.name === 'string' ? artist.name.trim().slice(0, 150) : '';
+        if (match && name) entries.set(match[1], {id:match[1], name});
+    }
+    if (data.artists.length && !entries.size) throw Error('В файле нет записей с именами и идентификаторами артистов Spotify.');
+    return [...entries.values()];
+}
+
+function artistTournamentStats(artist) {
+    const removed = new Set(get('tb-history-removed', []));
+    const normalize = name => name.trim().normalize('NFKC').toLowerCase();
+    const names = new Set([artist.name, artist.catalog?.name].filter(Boolean).map(normalize));
+    const matchesArtist = (track, rotation) => {
+        if (!track) return false;
+        const ids = rotation ? [track.entrantId] : [...(track.artistIds ?? []), ...(track.sourceArtists ?? [])];
+        const name = rotation ? track.entrantName : track.artist;
+        return ids.includes(artist.catalog?.id ?? '') || !!name && names.has(normalize(name));
+    };
+    const results = [];
+    for (const tournament of new Map([...get('tb-saved', []), ...get('tb-community-history', [])]
+        .map(t => [(t.community ? 'community:' : 'local:') + t.id, t]))) {
+        const [key, t] = tournament;
+        if (removed.has(key)) continue;
+        const tracks = new Map(E.allTracks(t).map(track => [track.id, track]));
+        const belongs = id => matchesArtist(tracks.get(id), t.rotation);
+        if (![...tracks.values()].some(track => matchesArtist(track, t.rotation))) continue;
+        let played = 0, wins = 0;
+        for (const round of t.rounds) {
+            for (const match of round.matches) {
+                if (match.score == null || (!belongs(match.a) && !belongs(match.b))) continue;
+                played++;
+                if (belongs(match.tieWinner || (match.score > 50 ? match.a : match.b))) wins++;
+            }
+        }
+        results.push({t, played, wins, champion:belongs(t.champion)});
+    }
+    return results;
+}
+
+function artistLibrary() {
+    const entries = get(libraryKey, []).sort((a,b) => a.name.localeCompare(b.name, 'ru'));
+    app.innerHTML = `<header class="workspace-heading"><h1>Мои артисты</h1></header>
+        <section class="panel"><div class="section-top"><h2>Подписки Spotify</h2><span class="chip">${entries.length}</span></div>
+        <p class="muted">Запроси «Данные аккаунта» в Spotify. Распакуй архив и загрузи файл YourLibrary.json. Повторный импорт обновит список подписок в этом браузере.</p>
+        <div class="actions library-import"><a href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">Запросить данные Spotify ↗</a>
+        <label>Файл библиотеки <input id="spotify-import" type="file" accept=".json,application/json"></label></div>
+        <input id="library-filter" type="search" aria-label="Поиск по подпискам" placeholder="Найти своего артиста"></section>
+        <div class="archive-grid" id="library-list"></div>`;
+    const list = $('#library-list');
+    const filter = $('#library-filter');
+    const show = () => {
+        const query = filter.value.trim().toLowerCase();
+        list.innerHTML = entries.filter(a => a.name.toLowerCase().includes(query)).map(a => `
+            <article class="panel archive-card"><h2><button class="library-artist" data-spotify-id="${a.id}">${esc(a.name)}</button></h2>
+            <a href="https://open.spotify.com/artist/${a.id}" target="_blank" rel="noopener noreferrer">Профиль Spotify ↗</a></article>`).join('')
+            || '<div class="empty">Артисты не найдены.</div>';
+    };
+    filter.oninput = show;
+    list.onclick = event => {
+        const button = event.target.closest('[data-spotify-id]');
+        if (button) artistLibraryCard(button.dataset.spotifyId);
+    };
+    $('#spotify-import').onchange = async event => {
+        const file = event.target.files[0];
+        if (!file) return;
+        event.target.disabled = true;
+        try {
+            if (file.size > 20 * 1024 * 1024) throw Error('Файл больше 20 МБ. Выбери только YourLibrary.json.');
+            const previous = new Map(get(libraryKey, []).map(a => [a.id, a]));
+            const artists = spotifyArtists(JSON.parse(await file.text())).map(a => ({...previous.get(a.id), ...a}));
+            if (!artists.length && previous.size && !confirm('В файле нет подписок. Очистить список артистов?')) return;
+            if (put(libraryKey, artists)) {
+                if (viewPage === 'library') artistLibrary();
+                toast(`Импортировано артистов: ${artists.length}`);
+            }
+        } catch (error) {
+            toast(error instanceof SyntaxError ? 'Файл не удалось прочитать как JSON.' : error.message);
+        } finally {
+            event.target.disabled = false;
+            event.target.value = '';
+        }
+    };
+    show();
+}
+
+function artistLibraryCard(artistId) {
+    const dialog = document.createElement('dialog');
+    const request = new AbortController();
+    document.body.append(dialog);
+    dialog.onclose = () => {
+        request.abort();
+        dialog.remove();
+    };
+    const update = changes => {
+        const entries = get(libraryKey, []);
+        const index = entries.findIndex(a => a.id === artistId);
+        if (index < 0) return false;
+        entries[index] = {...entries[index], ...changes};
+        return put(libraryKey, entries);
+    };
+    const show = () => {
+        const artist = get(libraryKey, []).find(a => a.id === artistId);
+        const results = artistTournamentStats(artist);
+        const totals = results.reduce((sum, item) => [sum[0] + item.played, sum[1] + item.wins, sum[2] + Number(item.champion)], [0,0,0]);
+        dialog.innerHTML = `<div class="section-top"><h2>${esc(artist.name)}</h2><button id="library-close" aria-label="Закрыть">×</button></div>
+            <p><a href="https://open.spotify.com/artist/${artist.id}" target="_blank" rel="noopener noreferrer">Открыть в Spotify ↗</a></p>
+            <h3>Турниры</h3><div class="stats">${[results.length,...totals].map((n,i) => `<div><strong>${n}</strong><small>${['Турниры','Матчи','Победы','Титулы'][i]}</small></div>`).join('')}</div>
+            ${results.map(({t,played,wins,champion},i) => `<div class="line"><button data-library-history="${i}">${esc(t.name)}</button><small>${wins}/${played}${champion?' · Чемпион':''}</small></div>`).join('')}
+            <h3>Релизы</h3><p class="muted">${artist.catalog ? esc([artist.catalog.name,artist.catalog.detail].filter(Boolean).join(' · ')) : 'Выбери совпадение в MusicBrainz, чтобы загрузить релизы и дискографию.'}</p>
+            <div class="actions"><button id="library-match">${artist.catalog?'Сменить совпадение':'Найти в MusicBrainz'}</button>
+            ${artist.catalog?'<button id="library-refresh">Обновить релизы</button>':''}</div>
+            <div id="library-card-status" role="status"></div>
+            ${artist.checked?`<small>Проверено ${esc(new Date(artist.checked).toLocaleString('ru-RU'))} · новых при последней проверке: ${artist.releases.filter(r=>r.new).length}</small>`:''}
+            <ul>${(artist.releases ?? []).map(r=>`<li>${esc(r.title)} · ${esc(r.date)}${r.new?' · Новый':''}</li>`).join('')}</ul>
+            <div class="actions"><button data-builder="home" ${artist.catalog?'':'disabled'}>+ В турнир треков</button>
+            <button data-builder="artists" ${artist.catalog?'':'disabled'}>+ В турнир исполнителей</button></div>`;
+        dialog.querySelector('#library-close').onclick = () => dialog.close();
+        dialog.querySelectorAll('[data-library-history]').forEach(button => button.onclick = () => {
+            dialog.close();
+            openHistory(results[Number(button.dataset.libraryHistory)].t);
+        });
+        dialog.querySelectorAll('[data-builder]').forEach(button => button.onclick = () => {
+            if (!draft.artists.some(a => a.id === artist.catalog.id)) draft.artists.push({...artist.catalog, quota:16});
+            dialog.close();
+            page(button.dataset.builder);
+        });
+        const status = dialog.querySelector('#library-card-status');
+        const run = async work => {
+            dialog.querySelectorAll('#library-match, #library-refresh').forEach(item => item.disabled = true);
+            status.textContent = 'Загрузка…';
+            try { await work(); }
+            catch (error) { if (error.name !== 'AbortError') status.textContent = error.message; }
+            finally {
+                dialog.querySelectorAll('#library-match, #library-refresh').forEach(item => item.disabled = false);
+            }
+        };
+        dialog.querySelector('#library-match').onclick = () => run(async () => {
+            const {artists} = await api('/api/artists?q=' + encodeURIComponent(artist.name), undefined, request.signal);
+            status.innerHTML = artists.map((a,i) => `<button data-catalog-match="${i}">${esc([a.name,a.detail].filter(Boolean).join(' · '))}</button>`).join('')
+                || 'Совпадений в MusicBrainz нет.';
+            status.querySelectorAll('[data-catalog-match]').forEach(button => button.onclick = () => {
+                const catalog = artists[Number(button.dataset.catalogMatch)];
+                if (catalog.id === artist.catalog?.id || update({catalog,releases:[],checked:null})) show();
+            });
+        });
+        const refresh = dialog.querySelector('#library-refresh');
+        if (refresh) refresh.onclick = () => run(async () => {
+            const {releases} = await api('/api/artists/' + artist.catalog.id + '/recent-releases', undefined, request.signal);
+            const known = new Set((artist.releases ?? []).map(r=>r.id));
+            if (update({checked:Date.now(), releases:releases.map(r=>({...r,new:!!artist.checked && !known.has(r.id)}))})) show();
+        });
+    };
+    show();
+    dialog.showModal();
+}
+
 restoreRoute();

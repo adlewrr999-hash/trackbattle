@@ -266,3 +266,16 @@ def test_artist_cup_final_replacement_respects_previous_round_date():
     assert replacement['id'] != final['a']
     rejected = client.post(url+'/replace-track', json={**change,'revision':1}, headers=owner)
     assert rejected.status_code == 409
+
+
+def test_recent_releases_returns_most_recent_first():
+    groups = [
+        {'id': 'old', 'title': 'First release', 'first-release-date': '2021'},
+        {'id': 'undated', 'title': 'Unknown release'},
+        {'id': 'new', 'title': 'Latest release', 'first-release-date': '2025-03-01'},
+    ]
+    address = '/api/artists/12345678-1234-1234-1234-123456789012/recent-releases'
+    with patch.object(server, 'mb', return_value={'release-groups': groups}):
+        response = client.get(address)
+    assert response.status_code == 200
+    assert [release['id'] for release in response.json()['releases']] == ['new', 'old', 'undated']

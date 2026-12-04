@@ -918,3 +918,8 @@ body {
 
 .studio .site-header { z-index: 4; }
 .arena .track-card .track-cover { object-position: center 40%; }
+
+.library-import { align-items: center; margin-bottom: 1rem; }
+.library-import input { margin-top: .35rem; max-width: 100%; }
+.library-artist { text-align: left; overflow-wrap: anywhere; }
+#library-card-status button { display: block; margin-top: .4rem; text-align: left; }

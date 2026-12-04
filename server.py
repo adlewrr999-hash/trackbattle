@@ -157,6 +157,22 @@ def recording_page(query, offset):
     return mb('recording', {**params, 'limit': 25})
 
 
+@app.get('/api/artists/{artist_id}/recent-releases')
+def recent_releases(artist_id: uuid.UUID):
+    data = mb('release-group', {
+        'query': f'arid:{artist_id}', 'limit': 100, 'offset': 0,
+    })
+    groups = sorted(
+        data.get('release-groups', []),
+        key=lambda item: item.get('first-release-date') or '',
+        reverse=True,
+    )
+    return {'releases': [
+        {'id': item['id'], 'title': item['title'], 'date': item.get('first-release-date') or 'дата неизвестна'}
+        for item in groups[:12]
+    ]}
+
+
 @app.get('/api/artists/{artist_id}/tracks')
 def tracks(artist_id:uuid.UUID,offset:int=Query(0,ge=0,le=1000000)):
     aid = str(artist_id)
