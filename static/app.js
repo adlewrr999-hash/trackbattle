@@ -26,7 +26,7 @@ async function api(url, body, signal) {
 function safeUrl(s){try{let u=new URL(s);return ['https:','http:'].includes(u.protocol)?u.href:''}catch{return ''}}
 function year(t){return /^\d{4}/.test(t.date)?Number(t.date.slice(0,4)):null}
 function id(){return crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16)).join('')}
-function saveLocal(){let list=get('tb-saved',[]).filter(t=>t.id!==active.id);list.unshift(active);put('tb-saved',list)}
+function saveLocal(){active.updated=Date.now();let list=get('tb-saved',[]).filter(t=>t.id!==active.id);list.unshift(active);put('tb-saved',list)}
 function progress(t){return t.rounds.flatMap(r=>r.matches).filter(m=>m.score!==null).length}
 function stopPoll(){if(poll)clearInterval(poll);poll=null}
 function setRoute(route) {
@@ -38,7 +38,7 @@ let artistSlots = 0;
 const bracketSizes = [4,8,16,32,64,128,256,512,1024];
 const inBuilder = () => viewPage === 'home' || viewPage === 'artists';
 
-function page(p){if(p==='home'||p==='artists')artistCup=p==='artists';stopPoll();if(p!=='battle')setBattleAmbient();viewPage=p;setRoute(p);render()}
+function page(p){saveBuilder();if(p==='home'||p==='artists')artistCup=p==='artists';stopPoll();if(p!=='battle')setBattleAmbient();viewPage=p;setRoute(p);render()}
 function render(){
     document.querySelectorAll('[data-page]').forEach(button => {
         if (button.dataset.page === (viewPage === 'history' ? 'archive' : viewPage)) {
@@ -49,20 +49,25 @@ function render(){
     });
     if(viewPage==='archive')archive();
     else if(viewPage==='library')artistLibrary();
+    else if(viewPage==='statistics')userStatistics();
+    else if(viewPage==='settings')settingsPage();
     else if(inBuilder())home();else if(viewPage==='preview')preview();else if(viewPage==='community')community();else if(viewPage==='battle')battle();else if(viewPage==='history')history()}
 function hero() {
     return `<section class="hero">
         <div class="hero-copy"><h2>Музыка<br>против музыки.</h2><p class="lead">${artistCup?'Сравнивай артистов. Каждый раунд — новый трек.':'Собери сетку и определи трек-победитель.'}</p>
-        <button id="demo" class="primary">Тестовый турнир <span aria-hidden="true">›</span></button></div>
+        <div class="actions"><button id="focus-artist" class="primary">Добавить исполнителя</button><button id="demo">Тестовый турнир</button></div></div>
         <div class="hero-art" aria-hidden="true"><div class="hero-record"></div></div>
     </section>`;
 }
 function home() {
-    app.innerHTML = `<div class="studio-top"><form id="search-form" class="search"><input id="search" type="search" aria-label="Поиск исполнителя" placeholder="Поиск исполнителя…" value="${esc(searchTerm)}" required><button class="primary">Найти</button></form><span class="studio-wordmark">TrackBattle</span></div>
-    <header class="dashboard-title"><h1>${artistCup?'Турнир исполнителей':'Турнир треков'}</h1></header>
-    <div class="dashboard-feature">${hero()}<section class="panel search-panel"><h2>Исполнители</h2><div id="results">${resultsHtml()}</div>
-    <p class="muted search-empty" ${searchResults.length?'hidden':''}>Найди артиста по имени или вставь ссылку на Яндекс Музыку или Spotify.</p><div class="search-panel-tools"><form id="artist-link-import" class="search collection-import"><input name="url" type="url" aria-label="Ссылка на артиста или коллекцию" placeholder="Ссылка Яндекс Музыки или Spotify" required value="${esc(importUrl)}"><button>Импортировать</button>${importNeedsName?'<input name="artist-name" aria-label="Имя артиста" placeholder="Имя артиста, например mightymason" maxlength="150" required>':''}</form><p id="import-status" class="muted" role="status">${esc(importStatus)}</p><div class="actions artist-tools"><button id="manual-artist">+ Добавить вручную</button></div></div></section></div>
-    <div class="layout dashboard-layout"><div><section class="panel lineup-panel"><div class="section-top"><h2>Участники</h2><span class="chip">${draft.artists.length} выбрано</span></div><div class="artists-grid">${draft.artists.length?draft.artists.map((a,i)=>`<div class="artist"><div class="avatar">${esc(a.name.slice(0,2).toUpperCase())}</div><div class="grow"><strong>${esc(a.name)}</strong><small>${esc(a.detail||a.source||'Пользовательский артист')}${a.yandexUrl?` · <a href="${esc(a.yandexUrl)}" rel="noopener noreferrer" target="_blank">Яндекс Музыка ↗</a>`:''}${a.spotifyUrl?` · <a href="${esc(a.spotifyUrl)}" rel="noopener noreferrer" target="_blank">Spotify ↗</a>`:''}</small></div><button data-delartist="${i}" aria-label="Удалить">×</button></div>${draft.mode==='individual'?`<div class="artist-settings"><input type="number" min="1" max="1024" aria-label="Квота" placeholder="Треков" data-aquota="${i}" value="${a.quota||16}"><input type="number" aria-label="От года" placeholder="От года" data-afrom="${i}" value="${esc(a.from||'')}"><input type="number" aria-label="До года" placeholder="До года" data-ato="${i}" value="${esc(a.to||'')}"></div>`:''}`).join(''):'<div class="empty">Добавь первого исполнителя</div>'}</div></section><section class="panel catalog-panel"><div class="section-top"><h2>Дискографии</h2><span class="chip">${draft.tracks.length} записей</span></div><p class="muted">Загрузи треки выбранных артистов или добавь свои.</p><div class="actions"><button id="load" ${!draft.artists.length||loading?'disabled':''}>Загрузить дискографии</button><button id="archive" ${!draft.artists.length||loading?'disabled':''}>Поиск редких записей</button><button id="custom">+ Свой трек</button><button id="cancel-load" ${loading?'':'hidden'}>Прервать загрузку</button></div><div id="load-status" class="notice" role="status" ${catalogStatus?'':'hidden'}>${esc(catalogStatus)}</div>${draft.loaded?'<p class="muted">Каталог обновлён. Можно повторить запрос или добавить записи вручную.</p>':''}</section><section class="panel filter-panel"><h2>Фильтры каталога</h2><label class="solo-filter"><input type="checkbox" id="soloOnly" ${draft.soloOnly?'checked':''}> Без фитов</label><div class="field"><label>Период (годы)</label><div class="two"><input id="from" type="number" placeholder="От" value="${esc(draft.from)}"><input id="to" type="number" placeholder="До" value="${esc(draft.to)}"></div><label style="margin-top:8px"><input type="checkbox" id="unknown" ${draft.unknown?'checked':''}> Включать неизвестные даты</label></div><div class="field"><label>Категории</label><div class="checks">${Object.entries(cat).map(([v,l])=>`<label><input type="checkbox" data-type="${v}" ${draft.types.includes(v)?'checked':''}> ${l}</label>`).join('')}</div></div></section></div><section class="panel sticky"><h2>Настройки сетки</h2><div class="field"><label>Название турнира</label><input id="name" placeholder="Мой музыкальный турнир" value="${esc(draft.name)}"></div><div ${artistCup?'hidden':''}><div class="field"><label>Размер сетки</label><div class="slots">${bracketSizes.map(n=>`<button data-slot="${n}" class="${draft.slots===n?'on':''}">${n}</button>`).join('')}</div></div><div class="field"><label>Количество треков</label><select id="mode">${[['all','Вся доступная дискография'],['equal','Поровну по исполнителям'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([v,l])=>`<option value="${v}" ${draft.mode===v?'selected':''}>${l}</option>`).join('')}</select>${draft.mode==='fixed'?`<input style="margin-top:7px" id="quota" type="number" min="1" max="1024" value="${draft.quota}">`:''}</div><div class="field"><label>Отбор при избытке</label><select id="selection">${[['random','Случайный'],['new','Сначала новые'],['old','Сначала старые'],['album','Равномерно по релизам'],['manual','Вручную в предпросмотре']].map(([v,l])=>`<option value="${v}" ${draft.selection===v?'selected':''}>${l}</option>`).join('')}</select></div></div>
+    saveBuilder();
+    app.innerHTML = `<header class="dashboard-title"><h1>${artistCup?'Турнир исполнителей':'Турнир треков'}</h1></header>
+    <div class="dashboard-feature ${draft.artists.length?'has-artists':''}">${hero()}</div>
+    <div class="layout dashboard-layout"><div><section class="panel search-panel"><div class="section-top"><h2>Исполнители</h2><span class="chip">${draft.artists.length} выбрано</span>
+    <button id="clear-artists" ${draft.artists.length?'':'disabled'}>Очистить</button></div>
+    <form id="search-form" class="search"><input id="search" type="search" aria-label="Поиск исполнителя" placeholder="Поиск исполнителя…" value="${esc(searchTerm)}" required><button>Найти</button></form><div id="results">${resultsHtml()}</div>
+    <p class="muted search-empty" ${searchResults.length?'hidden':''}>Найди артиста по имени или вставь ссылку на Яндекс Музыку или Spotify.</p><div class="search-panel-tools"><form id="artist-link-import" class="search collection-import"><input name="url" type="url" aria-label="Ссылка на артиста или коллекцию" placeholder="Ссылка Яндекс Музыки или Spotify" required value="${esc(importUrl)}"><button>Импортировать</button>${importNeedsName?'<input name="artist-name" aria-label="Имя артиста" placeholder="Имя артиста, например mightymason" maxlength="150" required>':''}</form><p id="import-status" class="muted" role="status">${esc(importStatus)}</p><div class="actions artist-tools"><button id="manual-artist">+ Добавить вручную</button></div></div></section>
+    <section class="panel lineup-panel"><div class="section-top"><h2>Участники</h2><span class="chip">${draft.artists.length} выбрано</span></div><div class="artists-grid">${draft.artists.length?draft.artists.map((a,i)=>`<div class="artist">${artistAvatar(a)}<div class="grow"><strong>${esc(a.name)}</strong><small>${esc(a.detail||a.source||'Пользовательский артист')}${a.yandexUrl?` · <a href="${esc(a.yandexUrl)}" rel="noopener noreferrer" target="_blank">Яндекс Музыка ↗</a>`:''}${a.spotifyUrl?` · <a href="${esc(a.spotifyUrl)}" rel="noopener noreferrer" target="_blank">Spotify ↗</a>`:''}</small></div><button data-delartist="${i}" aria-label="Удалить">×</button></div>${draft.mode==='individual'?`<div class="artist-settings"><input type="number" min="1" max="1024" aria-label="Квота" placeholder="Треков" data-aquota="${i}" value="${a.quota||16}"><input type="number" aria-label="От года" placeholder="От года" data-afrom="${i}" value="${esc(a.from||'')}"><input type="number" aria-label="До года" placeholder="До года" data-ato="${i}" value="${esc(a.to||'')}"></div>`:''}`).join(''):'<div class="empty">Добавь первого исполнителя</div>'}</div></section><section class="panel catalog-panel"><div class="section-top"><h2>Дискографии</h2><span class="chip">${draft.tracks.length} записей</span></div><p class="muted">Загрузи треки выбранных артистов или добавь свои.</p><div class="actions"><button id="load" ${!draft.artists.length||loading?'disabled':''}>Загрузить дискографии</button><button id="archive" ${!draft.artists.length||loading?'disabled':''}>Поиск редких записей</button><button id="custom">+ Свой трек</button><button id="cancel-load" ${loading?'':'hidden'}>Прервать загрузку</button></div><div id="load-status" class="notice" role="status" ${catalogStatus?'':'hidden'}>${esc(catalogStatus)}</div></section></div><section class="panel sticky"><h2>Настройки турнира</h2><div class="field"><label>Название турнира</label><input id="name" placeholder="Мой музыкальный турнир" value="${esc(draft.name)}"></div><div ${artistCup?'hidden':''}><div class="field"><label>Размер сетки</label><div class="slots">${bracketSizes.map(n=>`<button data-slot="${n}" class="${draft.slots===n?'on':''}">${n}</button>`).join('')}</div></div><div class="field"><label>Количество треков</label><select id="mode">${[['all','Вся доступная дискография'],['equal','Поровну по исполнителям'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([v,l])=>`<option value="${v}" ${draft.mode===v?'selected':''}>${l}</option>`).join('')}</select>${draft.mode==='fixed'?`<input style="margin-top:7px" id="quota" type="number" min="1" max="1024" value="${draft.quota}">`:''}</div><details><summary>Расширенные настройки</summary><div class="field"><label>Отбор при избытке</label><select id="selection">${[['random','Случайный'],['new','Сначала новые'],['old','Сначала старые'],['album','Равномерно по релизам'],['manual','Вручную в предпросмотре']].map(([v,l])=>`<option value="${v}" ${draft.selection===v?'selected':''}>${l}</option>`).join('')}</select></div></details></div>
     ${artistCup?`<div class="field"><label for="artist-slots">Размер сетки</label>
     <select id="artist-slots"><option value="0" ${artistSlots===0?'selected':''}>Авто</option>
     ${bracketSizes.map(size=>`<option value="${size}" ${artistSlots===size?'selected':''}>${size} мест</option>`).join('')}</select>
@@ -70,8 +75,13 @@ function home() {
     <div class="field"><label for="rotation-order">Порядок треков по раундам</label>
     <select id="rotation-order"><option value="random" ${rotationOrder==='random'?'selected':''}>Случайно</option>
     <option value="oldest" ${rotationOrder==='oldest'?'selected':''}>От старых к новым</option></select>
-    <p class="muted">У каждого артиста одно место. Треки выбираются случайно. В режиме «От старых к новым» следующий трек должен быть новее предыдущего.</p></div>`:''}<div class="field"><label><input id="adaptive" type="checkbox" ${draft.adaptive?'checked':''}> Избегать пар с общим артистом, включая фиты (от 3 выбранных)</label></div><div class="field"><label>Доступ</label><select id="visibility"><option value="private" ${draft.visibility==='private'?'selected':''}>Личный</option><option value="link" ${draft.visibility==='link'?'selected':''}>По ссылке</option><option value="public" ${draft.visibility==='public'?'selected':''}>Публичный</option></select>${draft.visibility!=='private'?`<label style="margin-top:7px">Минимум голосов на матч</label><input id="minimum" type="number" min="1" max="100000" value="${draft.minimum}">`:''}</div><button class="primary wide" id="preview" ${loading?'disabled':''}>Проверить участников →</button></section></div>`;bindHome()}
-function resultsHtml(){return searchResults.length?`<div class="scroll" style="max-height:300px">${searchResults.map((a,i)=>`<div class="result"><div class="avatar">${esc(a.name.slice(0,2).toUpperCase())}</div><div class="grow"><strong>${esc(a.name)}</strong><small>${esc([a.detail,a.source].filter(Boolean).join(' · '))}</small></div><button data-add="${i}" ${draft.artists.some(x=>x.id===a.id)?'disabled':''}>${draft.artists.some(x=>x.id===a.id)?'Добавлен':'Добавить'}</button></div>`).join('')}</div><div class="pagination"><button id="prev-search" ${searchOffset===0?'disabled':''}>←</button><small>${searchOffset+1}–${searchOffset+searchResults.length} / ${searchTotal}</small><button id="next-search" ${searchOffset+searchResults.length>=searchTotal?'disabled':''}>→</button></div>`:''}
+    <p class="muted">У каждого артиста одно место. Треки выбираются случайно. В режиме «От старых к новым» следующий трек должен быть новее предыдущего.</p></div>`:''}<div class="builder-filters"><label class="solo-filter"><input type="checkbox" id="soloOnly" ${draft.soloOnly?'checked':''}> Без фитов</label><div class="field"><label>Период (годы)</label><div class="two"><input id="from" type="number" placeholder="От" value="${esc(draft.from)}"><input id="to" type="number" placeholder="До" value="${esc(draft.to)}"></div><label style="margin-top:8px"><input type="checkbox" id="unknown" ${draft.unknown?'checked':''}> Включать неизвестные даты</label></div><div class="field"><label>Категории</label><div class="checks">${Object.entries(cat).map(([v,l])=>`<label><input type="checkbox" data-type="${v}" ${draft.types.includes(v)?'checked':''}> ${l}</label>`).join('')}</div></div></div><div class="field"><label><input id="adaptive" type="checkbox" ${draft.adaptive?'checked':''}> Избегать пар с общим артистом, включая фиты (от 3 выбранных)</label></div><div class="field"><label>Доступ</label><select id="visibility"><option value="private" ${draft.visibility==='private'?'selected':''}>Личный</option><option value="link" ${draft.visibility==='link'?'selected':''}>По ссылке</option><option value="public" ${draft.visibility==='public'?'selected':''}>Публичный</option></select>${draft.visibility!=='private'?`<label style="margin-top:7px">Минимум голосов на матч</label><input id="minimum" type="number" min="1" max="100000" value="${draft.minimum}">`:''}</div><div class="builder-footer"><div id="builder-summary" class="notice"></div><button class="primary wide" id="preview" ${loading?'disabled':''}>Проверить участников →</button></div></section></div>`;bindHome()}
+function artistAvatar(artist) {
+    const photo=safeUrl(artist.photo||artist.catalog?.photo);
+    return photo.startsWith('https:')?`<img class="avatar" alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(photo)}">`
+        : `<span class="avatar" aria-hidden="true">${esc(artist.name.slice(0,2).toUpperCase())}</span>`;
+}
+function resultsHtml(){return searchResults.length?`<div class="scroll" style="max-height:300px">${searchResults.map((a,i)=>`<div class="result">${artistAvatar(a)}<div class="grow"><strong>${esc(a.name)}</strong><small>${esc([a.detail,a.source].filter(Boolean).join(' · '))}</small></div><button data-add="${i}" ${draft.artists.some(x=>x.id===a.id)?'disabled':''}>${draft.artists.some(x=>x.id===a.id)?'Добавлен':'Добавить'}</button></div>`).join('')}</div><div class="pagination"><button id="prev-search" ${searchOffset===0?'disabled':''}>←</button><small>${searchOffset+1}–${searchOffset+searchResults.length} / ${searchTotal}</small><button id="next-search" ${searchOffset+searchResults.length>=searchTotal?'disabled':''}>→</button></div>`:''}
 const discoverySources = [
     ['MusicBrainz', '/api/artists'], ['Яндекс Музыка', '/api/yandex/search'], ['Genius', '/api/genius/search'],
     ['Apple Music', '/api/discovery/apple/artists'], ['Spotify', '/api/discovery/spotify/artists'],
@@ -107,7 +117,7 @@ function groupArtists(groups, query) {
             continue;
         }
         const catalogs = lists.flat();
-        result.push({...catalogs[0], source:catalogs.map(a=>a.source).join(' · '), catalogs});
+        result.push({...catalogs[0], source:catalogs.map(a=>a.source).join(' · '), photo:catalogs.find(a=>a.photo)?.photo, catalogs});
     }
     const exact = artist => Number(normalized(artist.name) === normalized(query));
     return result.sort((a,b) => exact(b)-exact(a) || (b.catalogs?.length ?? 1)-(a.catalogs?.length ?? 1));
@@ -241,13 +251,22 @@ async function importCollection(event) {
 }
 
 function bindHome(){
+$('#focus-artist').onclick=()=>$('#search').focus();
+$('#clear-artists').onclick=()=>{
+    if (!confirm('Очистить состав и загруженные треки этого черновика?')) return;
+    catalogRequest?.abort();
+    draft.artists=[];draft.tracks=[];draft.excluded=[];draft.loaded=false;catalogStatus='';
+    home();
+};
+updateBuilderSummary();
+
 $('#artist-link-import').onsubmit=importCollection;
 $('#rotation-order')?.addEventListener('change', event => { rotationOrder = event.target.value; });
 $('#artist-slots')?.addEventListener('change', event => { artistSlots = Number(event.target.value); });
  $('#search-form').onsubmit=e=>{e.preventDefault();doSearch()};$('#prev-search')?.addEventListener('click',()=>doSearch(Math.max(0,searchOffset-25)));$('#next-search')?.addEventListener('click',()=>doSearch(searchOffset+25));document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{draft.artists.push({...searchResults[+b.dataset.add],quota:16});home();toast('Исполнитель добавлен. Нажми «Загрузить дискографии».')});document.querySelectorAll('[data-delartist]').forEach(b=>b.onclick=()=>{let a=draft.artists.splice(+b.dataset.delartist,1)[0];draft.tracks=draft.tracks.filter(t=>!t.sourceArtists?.includes(a.id)||draft.artists.some(z=>t.artistIds.includes(z.id)||t.sourceArtists.includes(z.id)));home()});$('#manual-artist').onclick=()=>{let n=prompt('Имя исполнителя');if(n?.trim()){draft.artists.push({id:'manual-'+id(),name:n.trim(),quota:16,detail:'Добавлен вручную'});home()}};$('#demo').onclick=demo;$('#load').onclick=()=>loadCatalog(false);$('#archive').onclick=()=>loadCatalog(true);$('#custom').onclick=custom;$('#cancel-load').onclick=()=>catalogRequest?.abort();
 for(let f of ['name','from','to','quota','minimum'])if($('#'+f))$('#'+f).oninput=e=>draft[f]=['quota','minimum'].includes(f)?+e.target.value:e.target.value;
 for(let f of ['mode','visibility','selection'])$('#'+f).onchange=e=>{draft[f]=e.target.value;if(f!=='selection')home()};for(let f of ['unknown','adaptive','soloOnly'])$('#'+f).onchange=e=>draft[f]=e.target.checked;
-document.querySelectorAll('[data-slot]').forEach(b=>b.onclick=()=>{draft.slots=+b.dataset.slot;home()});document.querySelectorAll('[data-type]').forEach(b=>b.onchange=()=>{draft.types=b.checked?[...draft.types,b.dataset.type]:draft.types.filter(v=>v!==b.dataset.type)});for(let f of ['quota','from','to'])document.querySelectorAll('[data-a'+f+']').forEach(b=>b.oninput=()=>draft.artists[+b.dataset['a'+f]][f]=f==='quota'?+b.value:b.value);$('#preview').onclick=()=>{if(draft.from&&draft.to&&+draft.from>+draft.to)return toast('Проверь диапазон дат');if(draft.artists.some(a=>a.from&&a.to&&+a.from>+a.to))return toast('Проверь индивидуальные даты');draft.excluded=[];previewPage=0;previewFilter='';page('preview')};}
+document.querySelectorAll('[data-slot]').forEach(b=>b.onclick=()=>{draft.slots=+b.dataset.slot;home()});document.querySelectorAll('[data-type]').forEach(b=>b.onchange=()=>{draft.types=b.checked?[...draft.types,b.dataset.type]:draft.types.filter(v=>v!==b.dataset.type)});for(let f of ['quota','from','to'])document.querySelectorAll('[data-a'+f+']').forEach(b=>b.oninput=()=>draft.artists[+b.dataset['a'+f]][f]=f==='quota'?+b.value:b.value);$('#preview').onclick=()=>{if(draft.from&&draft.to&&+draft.from>+draft.to)return toast('Проверь диапазон дат');if(draft.artists.some(a=>a.from&&a.to&&+a.from>+a.to))return toast('Проверь индивидуальные даты');previewPage=0;previewFilter='';previewArtist='';previewState='';page('preview')};}
 const releaseCategories = new Set(['album', 'single', 'ep', 'mixtape', 'other']);
 const normalized = text => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 function mergeTrack(track) {
@@ -310,14 +329,17 @@ async function loadCatalog(archive) {
     let checked = 0;
     const incomplete = [];
     const categories = new Set();
+    let currentCatalog = '';
     function progress() {
-        catalogStatus = `Проверено артистов: ${checked}/${artists.length} · новых треков: ${records-duplicates} · повторов: ${duplicates} · релизов: ${releases.size}`;
+        catalogStatus = `${currentCatalog ? currentCatalog + ' · ' : ''}Проверено артистов: ${checked}/${artists.length} · новых треков: ${records-duplicates} · повторов: ${duplicates} · релизов: ${releases.size}`;
         if (inBuilder()) $('#load-status').textContent = catalogStatus;
     }
 
     try {
         for (const artist of artists) {
             if (request.signal.aborted || draft !== target) break;
+            currentCatalog = artist.name;
+            progress();
             const catalogMap = new Map((artist.catalogs ?? [artist]).map(item=>[item.id,item]));
             if (!archive && catalogMap.size === 1) {
                 const groups = await discoverArtists(artist.name, request.signal);
@@ -383,6 +405,7 @@ async function loadCatalog(archive) {
                 }
             }
             checked++;
+            currentCatalog = '';
             progress();
         }
     } catch (error) {
@@ -478,10 +501,35 @@ function selection(cup = false, seed = 137) {
     const owners = new Map([...assigned].map(([track, group]) => [track.id, group.artist.id]));
     return {pool, chosen: [...assigned.keys()], counts, lineups, owners};
 }
-function preview(){let {pool,chosen,counts,lineups,owners}=selection(artistCup),
+let previewArtist = '', previewState = '', previewSort = '';
+function previewOptions(options, current) {
+    return options.map(([value,label])=>`<option value="${esc(value)}" ${value===current?'selected':''}>${esc(label)}</option>`).join('');
+}
+function coverThumb(track, className = 'cover-thumb') {
+    const artwork = trackArtwork(track);
+    return artwork ? `<img class="${className}" alt="" loading="lazy" decoding="async" src="/api/cover?url=${encodeURIComponent(artwork)}">`
+        : `<span class="${className} cover-placeholder" aria-hidden="true"></span>`;
+}
+function preview(){saveBuilder();let {pool,chosen,counts,lineups,owners}=selection(artistCup),
 participants=artistCup?lineups.length:chosen.length,
 slots=artistCup?(artistSlots||Math.max(4,E.nextPower(participants))):draft.slots,
-selected=new Set(chosen.map(t=>t.id)),filtered=draft.tracks.filter(t=>!previewFilter||`${t.title} ${t.artist} ${t.album??''} ${t.aliases??''}`.toLowerCase().includes(previewFilter.toLowerCase()));let pages=Math.max(1,Math.ceil(filtered.length/50));previewPage=Math.min(previewPage,pages-1);app.innerHTML=`<header class="workspace-heading"><h1>Участники турнира</h1></header><div class="layout"><section class="panel"><div class="section-top"><h2>Каталог</h2><button id="custom">+ Свой трек</button></div><input id="filter" value="${esc(previewFilter)}" placeholder="Найти трек или исполнителя"><div class="scroll">${filtered.slice(previewPage*50,previewPage*50+50).map(t=>`<div class="track-row"><input type="checkbox" data-track="${esc(t.id)}" ${!draft.excluded.includes(t.id)?'checked':''}><div class="grow"><strong>${esc(t.title)}</strong><small>${esc(t.artist)} · ${esc(t.date||'год неизвестен')} · ${esc(cat[t.category]||t.category)} · ${esc(t.sources?.join(' · ') || t.source)}${t.confidence?' · '+esc(t.confidence):''}</small>${t.evidence?`<small>${esc(t.evidence)}</small>`:''}</div><span class="chip">${selected.has(t.id)?'В сетке':draft.excluded.includes(t.id)?'Исключён':'Вне отбора'}</span></div>`).join('')||'<div class="empty">Нет записей. Добавь треки или загрузи каталог.</div>'}</div><div class="pagination"><button id="prev" ${previewPage===0?'disabled':''}>←</button><small>${previewPage+1} / ${pages}</small><button id="next" ${previewPage===pages-1?'disabled':''}>→</button></div></section><section class="panel sticky"><h2>Готовность сетки</h2><div ${artistCup?'hidden':''}><label class="label" for="preview-mode">Распределение мест</label><select id="preview-mode">${[['equal','Поровну по исполнителям'],['all','Вся доступная дискография'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([value,label])=>`<option value="${value}" ${draft.mode===value?'selected':''}>${label}</option>`).join('')}</select></div><div class="stats"><div><strong>${pool.length}</strong><small>Под фильтры</small></div><div><strong>${participants}</strong><small>${artistCup?'Артисты':'Участники'}</small></div><div><strong>${slots}</strong><small>Слоты</small></div></div>${participants>slots?`<div class="notice error">${artistCup?'Увеличь размер сетки или убери лишних артистов.':'Исключи лишние записи или увеличь сетку.'}</div>`:participants>=2?`<div class="notice">${participants-1} матчей · ${E.nextPower(participants)-participants} автопроходов в первом раунде.</div>`:''}${pool.length>chosen.length?`<p class="muted">${pool.length-chosen.length} записей не попали в отбор.</p>`:''}${draft.artists.map(a=>`<div class="line" style="margin:8px 0"><span>${esc(a.name)}</span><span>${!artistCup&&draft.mode==='all'?chosen.filter(t=>t.artistIds.includes(a.id)||t.sourceArtists?.includes(a.id)).length:(counts[a.id]||0)}</span></div>`).join('')}<small>${artistCup?'Число рядом с именем — треки для смены по раундам. Артисты без треков пропускаются.':`${draft.mode==='equal'?'Места распределяются по кругу. Если у артиста треков не хватит, остальные места получат другие артисты. ':''}Фит занимает одно место в сетке. При жеребьёвке учитываются все его участники.`}</small><div class="actions" style="margin-top:15px"><button id="back">← Настройки</button><button class="primary" id="start" ${participants<2||participants>1024||participants>slots?'disabled':''}>Начать турнир →</button></div></section></div>`;$('#custom').onclick=custom;$('#preview-mode').onchange=e=>{draft.mode=e.target.value;preview()};$('#back').onclick=()=>page(artistCup?'artists':'home');$('#prev').onclick=()=>{previewPage--;preview()};$('#next').onclick=()=>{previewPage++;preview()};$('#filter').oninput=e=>{previewFilter=e.target.value;previewPage=0;let pos=e.target.selectionStart;preview();$('#filter').focus();$('#filter').setSelectionRange(pos,pos)};document.querySelectorAll('[data-track]').forEach(b=>b.onchange=()=>{draft.excluded=b.checked?draft.excluded.filter(x=>x!==b.dataset.track):[...draft.excluded,b.dataset.track];preview()});$('#start').onclick=async()=>{const withCredits = track => ({
+selected=new Set(chosen.map(t=>t.id)),excluded=new Set(draft.excluded),filtered=draft.tracks.filter(t=>
+    `${t.title} ${t.artist} ${t.album??''} ${t.aliases??''}`.toLowerCase().includes(previewFilter.toLowerCase())
+    && (!previewArtist || t.artistIds.includes(previewArtist) || t.sourceArtists?.includes(previewArtist))
+    && (!previewState || (previewState==='included' ? !excluded.has(t.id) : excluded.has(t.id))));
+if (previewSort) filtered.sort((a,b)=>previewSort==='title'?a.title.localeCompare(b.title,'ru'):b.date.localeCompare(a.date));
+let pages=Math.max(1,Math.ceil(filtered.length/50));previewPage=Math.min(previewPage,pages-1);app.innerHTML=`<header class="workspace-heading"><h1>Участники турнира</h1></header><div class="layout"><section class="panel"><div class="section-top"><h2>Каталог</h2><button id="custom">+ Свой трек</button></div><input id="filter" value="${esc(previewFilter)}" placeholder="Найти трек или исполнителя"><div class="preview-filters">
+<select id="preview-artist" aria-label="Исполнитель">${previewOptions([['','Все артисты'],...draft.artists.map(a=>[a.id,a.name])],previewArtist)}</select>
+<select id="preview-state" aria-label="Участие">${previewOptions([['','Все записи'],['included','Включённые'],['excluded','Исключённые']],previewState)}</select>
+<select id="preview-sort" aria-label="Сортировка">${previewOptions([['','По каталогу'],['title','По названию'],['recent','Сначала новые']],previewSort)}</select></div>
+<div class="actions"><button id="include-filtered">Включить найденные</button><button id="exclude-filtered">Исключить найденные</button></div><div class="scroll">${filtered.slice(previewPage*50,previewPage*50+50).map(t=>`<div class="track-row"><input type="checkbox" data-track="${esc(t.id)}" aria-label="${esc(t.title)}" ${!excluded.has(t.id)?'checked':''}>${coverThumb(t)}<div class="grow"><strong>${esc(t.title)}</strong><small>${esc(t.artist)} · ${esc(t.date||'год неизвестен')} · ${esc(cat[t.category]||t.category)} · ${esc(t.sources?.join(' · ') || t.source)}${t.confidence?' · '+esc(t.confidence):''}</small>${t.evidence?`<small>${esc(t.evidence)}</small>`:''}</div><span class="chip">${selected.has(t.id)?'В сетке':draft.excluded.includes(t.id)?'Исключён':'Вне отбора'}</span></div>`).join('')||'<div class="empty">Нет записей. Добавь треки или загрузи каталог.</div>'}</div><div class="pagination"><button id="prev" ${previewPage===0?'disabled':''}>←</button><small>${previewPage+1} / ${pages}</small><button id="next" ${previewPage===pages-1?'disabled':''}>→</button></div></section><section class="panel sticky"><h2>Готовность сетки</h2><div ${artistCup?'hidden':''}><label class="label" for="preview-mode">Распределение мест</label><select id="preview-mode">${[['equal','Поровну по исполнителям'],['all','Вся доступная дискография'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([value,label])=>`<option value="${value}" ${draft.mode===value?'selected':''}>${label}</option>`).join('')}</select></div><div class="stats"><div><strong>${pool.length}</strong><small>Под фильтры</small></div><div><strong>${participants}</strong><small>${artistCup?'Артисты':'Участники'}</small></div><div><strong>${slots}</strong><small>Слоты</small></div></div>${participants>slots?`<div class="notice error">${artistCup?'Увеличь размер сетки или убери лишних артистов.':'Исключи лишние записи или увеличь сетку.'}</div>`:participants>=2?`<div class="notice">${participants-1} матчей · ${E.nextPower(participants)-participants} автопроходов в первом раунде.</div>`:''}${pool.length>chosen.length?`<p class="muted">${pool.length-chosen.length} записей не попали в отбор.</p>`:''}${draft.artists.map(a=>`<div class="line" style="margin:8px 0"><span>${esc(a.name)}</span><span>${!artistCup&&draft.mode==='all'?chosen.filter(t=>t.artistIds.includes(a.id)||t.sourceArtists?.includes(a.id)).length:(counts[a.id]||0)}</span></div>`).join('')}<small>${artistCup?'Число рядом с именем — треки для смены по раундам. Артисты без треков пропускаются.':`${draft.mode==='equal'?'Места распределяются по кругу. Если у артиста треков не хватит, остальные места получат другие артисты. ':''}Фит занимает одно место в сетке. При жеребьёвке учитываются все его участники.`}</small><div class="actions" style="margin-top:15px"><button id="back">Назад к настройкам</button><button class="primary" id="start" ${participants<2||participants>1024||participants>slots?'disabled':''}>Начать турнир →</button></div></section></div>`;$('#custom').onclick=custom;$('#preview-mode').onchange=e=>{draft.mode=e.target.value;preview()};$('#back').onclick=()=>page(artistCup?'artists':'home');$('#prev').onclick=()=>{previewPage--;preview()};$('#next').onclick=()=>{previewPage++;preview()};$('#filter').oninput=e=>{previewFilter=e.target.value;previewPage=0;let pos=e.target.selectionStart;preview();$('#filter').focus();$('#filter').setSelectionRange(pos,pos)};document.querySelectorAll('[data-track]').forEach(b=>b.onchange=()=>{draft.excluded=b.checked?draft.excluded.filter(x=>x!==b.dataset.track):[...draft.excluded,b.dataset.track];preview()});$('#preview-artist').onchange=e=>{previewArtist=e.target.value;previewPage=0;preview()};
+$('#preview-state').onchange=e=>{previewState=e.target.value;previewPage=0;preview()};
+$('#preview-sort').onchange=e=>{previewSort=e.target.value;previewPage=0;preview()};
+for (const include of [true,false]) $(include?'#include-filtered':'#exclude-filtered').onclick=()=>{
+    for (const track of filtered) include ? excluded.delete(track.id) : excluded.add(track.id);
+    draft.excluded=[...excluded];preview();
+};
+$('#start').onclick=async()=>{const withCredits = track => ({
     ...track,
     artistIds:[...new Set([...track.artistIds,...(track.sourceArtists||[])])],
     isCollaboration:isCollaboration(track),
@@ -516,6 +564,7 @@ try {
         active.reserves = reserves;
         if (rotation) active.rotation = rotation;
         saveLocal();
+        if (uiSettings.fullscreen && !document.fullscreenElement) toggleFullscreen();
         openBattle(active);
     } else {
         const created = await api('/api/community', {
@@ -712,14 +761,20 @@ function setBattleAmbient(left, right) {
     ambient.classList.add('on');
     [left,right].forEach((track,index) => {
         const artwork = trackArtwork(track);
-        if (ambientColors.has(artwork)) paintAmbient(index, ambientColors.get(artwork));
+        if (ambientColors.has(artwork)) paintAmbient(index, ambientColors.get(artwork), artwork);
         else paintAmbient(index, ambientDefaults[index]);
     });
 }
 
-function paintAmbient(index, color, artwork = '') {
-    ambient.parentElement.style.setProperty(index === 0 ? '--battle-left-color' : '--battle-right-color', color);
-    ambient.children[index].style.setProperty('--ambient-artwork', artwork ? `url(${JSON.stringify(artwork)})` : 'none');
+function paintAmbient(index, palette, artwork = '') {
+    const side = index === 0 ? 'left' : 'right';
+    const colors = Array.isArray(palette) ? palette : [palette,palette];
+    const style = ambient.parentElement.style;
+    style.setProperty(`--battle-${side}-color`, colors[0]);
+    style.setProperty(`--battle-${side}-secondary`, colors[1] || colors[0]);
+    style.setProperty(`--battle-${side}-dark`, colors[2] || colors[0]);
+    style.setProperty(`--battle-${side}-light`, colors[3] || colors[0]);
+    ambient.children[index].style.setProperty('--ambient-artwork', artwork ? `url(${JSON.stringify('/api/cover?url='+encodeURIComponent(artwork))})` : 'none');
 }
 
 function dominantCoverColor(image) {
@@ -741,11 +796,14 @@ function dominantCoverColor(image) {
         bucket[3] += weight;
         buckets.set(key,bucket);
     }
-    const best = [...buckets.values()].sort((a,b)=>b[3]-a[3])[0];
-    if (!best) return '';
-    const rgb = best.slice(0,3).map(value=>value/best[3]);
-    const scale = Math.max(1,182/Math.max(...rgb));
-    return `rgb(${rgb.map(value=>Math.round(value*scale)).join(' ')})`;
+    const ranked = [...buckets.values()].sort((a,b)=>b[3]-a[3]).map(bucket=>bucket.slice(0,3).map(v=>v/bucket[3]));
+    if (!ranked.length) return null;
+    const distance = (x,y) => Math.hypot(...x.map((value,i)=>value-y[i]));
+    const main = ranked[0], secondary = ranked.find(rgb=>distance(rgb,main)>50) || main;
+    const dark = ranked.find(rgb=>Math.max(...rgb)<95) || main.map(value=>value*.42);
+    const light = ranked.find(rgb=>Math.max(...rgb)>215 && distance(rgb,main)>35) || main.map(value=>value*.66+255*.34);
+    const scale = Math.max(1,155/Math.max(...main));
+    return [main.map(value=>value*scale),secondary,dark,light].map(rgb=>`rgb(${rgb.map(value=>Math.round(value)).join(' ')})`);
 }
 
 function card(t,right,replaceable) {
@@ -755,12 +813,16 @@ function card(t,right,replaceable) {
     const releaseInfo = [t.album, t.date].filter(Boolean).join(' · ');
     return `<article class="track-card ${right?'right':'left'}" data-battle-side="${right?'b':'a'}">
         <div class="art"><div class="disc" aria-hidden="true"></div>${cover}
-            <div class="track-caption"><h2>${esc(t.title)}</h2><p>${esc(artist)}</p>${releaseInfo?`<small>${esc(releaseInfo)}</small>`:''}</div>
-            ${replaceable?`<button class="replace-track" type="button" aria-label="Заменить трек: ${esc(t.title)}" title="Случайный трек того же исполнителя" data-replace="${right?'b':'a'}">×</button>`:''}
+
+            ${replaceable?`<button class="replace-track" type="button" aria-label="Заменить трек: ${esc(t.title)}" title="Заменить трек" data-replace="${right?'b':'a'}"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7h3c4 0 8 10 12 10h3m-4-4 4 4-4 4M3 17h3c4 0 8-10 12-10h3m-4-4 4 4-4 4"/></svg></button>`:''}
         </div>
-        <div class="links"><button type="button" data-listen="youtube">Слушать на YouTube</button>
-            <button type="button" data-listen="soundcloud">Слушать в SoundCloud</button>
-            <a href="${esc(geniusTrackLink(t))}" target="_blank" rel="noopener noreferrer">Открыть в Genius ↗</a></div>
+            <div class="track-caption"><h2>${esc(t.title)}</h2><p>${esc(artist)}</p>${releaseInfo?`<small>${esc(releaseInfo)}</small>`:''}</div>
+        <div class="links"><button type="button" data-listen="${uiSettings.provider}">Слушать</button>
+            <details class="track-services"><summary>Площадки</summary><div>
+            <button type="button" data-listen="youtube">YouTube</button><button type="button" data-listen="soundcloud">SoundCloud</button>
+            <a href="${trackSearch('https://open.spotify.com/search/',t)}" target="_blank" rel="noopener noreferrer">Spotify ↗</a>
+            <a href="${trackSearch('https://music.yandex.ru/search?text=',t)}" target="_blank" rel="noopener noreferrer">Яндекс Музыка ↗</a>
+            <a href="${esc(geniusTrackLink(t))}" target="_blank" rel="noopener noreferrer">Открыть в Genius ↗</a>${safeUrl(t.url)?`<a href="${esc(safeUrl(t.url))}" target="_blank" rel="noopener noreferrer">Источник ↗</a>`:''}</div></details></div>
         <div class="player" aria-live="polite"></div>
     </article>`;
 }
@@ -785,7 +847,7 @@ function bindTrackCard(card, trackData) {
             if (!color) return;
             if (ambientColors.size >= 256) ambientColors.delete(ambientColors.keys().next().value);
             ambientColors.set(artwork, color);
-            paintAmbient(index, color);
+            paintAmbient(index, color, artwork);
         } catch {
             paintAmbient(index, ambientDefaults[index], artwork);
         }
@@ -836,7 +898,7 @@ function battleProgress(t, round) {
     }).join('');
     return `<section class="arena-progress panel" aria-label="Ход турнира">
         <div class="arena-progress-values">
-            <div><small>Раунд</small><strong>${label}</strong></div>
+            <div><small>${label}</small><strong>${round.matches.filter(m=>m.score!==null).length} / ${round.matches.length}</strong></div>
             <div><small>Матчей осталось</small><strong>${total-done}</strong></div>
             <div><small>${units} осталось</small><strong>${t.tracks.length-done}</strong></div>
             <div class="arena-progress-count"><small>Общий прогресс</small><strong>${done} / ${total} сыграно</strong></div>
@@ -848,7 +910,7 @@ function battleProgress(t, round) {
 
 function showMatchDecision(match) {
     const scene = $('.versus');
-    if (!scene || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    if (!scene || uiSettings.motion==='off' || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
         battle();
         return;
     }
@@ -878,18 +940,15 @@ function battle() {
     const finalTrack = t.champion ? track(t.champion) : null;
     app.innerHTML = `<div class="arena">
         <div class="battle-head arena-head">
-            <div><div class="eyebrow">${type}</div><h1>${esc(t.name)}</h1></div>
+            <div><div class="eyebrow">${type} · ${roundLabel(round.number,Math.log2(t.rounds[0].capacity))}</div><h1>${esc(t.name)}</h1></div>
             <div class="actions">
-                <button id="history">История раундов</button><button id="exit">Сохранить и выйти</button>
+                <button id="exit">Сохранить и выйти</button><button id="history">Турнирная сетка</button><button id="arena-fullscreen">Полный экран</button><details class="arena-tools"><summary>Действия</summary><button id="arena-export">Скачать результаты</button></details>
                 ${t.community?'<button id="share">Ссылка для друзей</button>':''}
                 ${!t.community&&progress(t)?'<button id="undo">↶ Отменить результат</button>':''}
             </div>
         </div>
         ${battleProgress(t, round)}
-        ${finalTrack?`<section class="panel final"><div class="trophy">♜</div><div class="eyebrow">ПОБЕДИТЕЛЬ ТУРНИРА</div>
-            <h1>${esc(finalTrack.entrantName||finalTrack.title)}</h1><h2>${esc(t.rotation?finalTrack.title:finalTrack.artist)}</h2>
-            <p>${progress(t)} матчей · ${t.rounds.length} раундов</p><div class="actions" style="justify-content:center"><a href="${youtubeSearch(finalTrack)}" target="_blank" rel="noopener noreferrer">Найти на YouTube ↗</a></div>
-        </section>${stats(t)}`:match?`
+        ${finalTrack?championScreen(t,finalTrack):match?`
         <div class="versus">${card(track(match.a),false,replaceable)}
             <div class="arena-center"><div class="vs-ring" aria-hidden="true">VS</div><span class="victory-label" role="status" hidden>Победитель</span></div>
             ${card(track(match.b),true,replaceable)}</div>
@@ -898,7 +957,8 @@ function battle() {
             <div class="score-display"><span id="left-score">${score}%</span><small>Голосование</small><span id="right-score">${100-score}%</span></div>
             <div class="scorebar"><div id="score-fill" style="width:${score}%"></div></div>
             <input id="score" type="range" min="0" max="100" step="1" value="${score}" aria-label="Процент первой композиции">
-            <div class="quick">${[0,10,20,30,40,45,49,50,51,55,60,70,80,90,100].map(value=>`<button data-score="${value}">${value}:${100-value}</button>`).join('')}</div>
+            <div class="quick">${[90,70,55,50,45,30,10].map(value=>`<button data-score="${value}">${value}:${100-value}</button>`).join('')}</div>
+            <details class="more-scores"><summary>Другие значения</summary><div class="quick">${[0,20,40,49,51,60,80,100].map(value=>`<button data-score="${value}">${value}:${100-value}</button>`).join('')}</div></details>
             <p id="score-text"></p>
             ${match.revote?'<div class="notice">Ничья: повторное голосование. При второй ничьей победителя определит жеребьёвка.</div>':''}
             ${t.community?`<div class="notice" id="community-votes">${voteStatus(t)}</div>`:''}
@@ -907,6 +967,8 @@ function battle() {
         </section>`:'<div class="notice">Матчей нет.</div>'}
     </div>`;
     $('#history').onclick = () => openHistory(active);
+    $('#arena-fullscreen').onclick = toggleFullscreen;
+    $('#arena-export').onclick=()=>exportHistory(t);
     $('#exit').onclick = () => page('archive');
     $('#undo')?.addEventListener('click', () => { E.undo(t); score=50; saveLocal(); battle(); });
     $('#share')?.addEventListener('click',async () => {
@@ -914,7 +976,21 @@ function battle() {
         try { await navigator.clipboard.writeText(url); toast('Ссылка скопирована'); }
         catch { prompt('Ссылка для приглашения',url); }
     });
-    if (match && !t.champion) bindArenaMatch(t, match);
+    if (finalTrack) {
+        $('#winner-grid').onclick=()=>openHistory(t);
+        $('#winner-export').onclick=()=>exportHistory(t);
+        $('#winner-card').onclick=()=>downloadWinner(t,finalTrack);
+        $('#winner-new').onclick=()=>page(t.rotation?'artists':'home');
+        $('#winner-repeat').onclick=()=>repeatTournament(t);
+    }
+    if (match && !t.champion) {
+        bindArenaMatch(t, match);
+        const next = round.matches.find(item=>item!==match && item.score===null);
+        for (const id of next ? [next.a,next.b] : []) {
+            const artwork = trackArtwork(track(id));
+            if (artwork) new Image().src='/api/cover?url='+encodeURIComponent(artwork);
+        }
+    }
 }
 
 function bindArenaMatch(t, match) {
@@ -939,7 +1015,12 @@ function bindArenaMatch(t, match) {
     update();
 
     const ballot = {match:match.id, ballot:match.revote?2:1, revision:match.revision??0};
+    let voting = false;
     $('#confirm').onclick = async () => {
+        if (voting) return;
+        voting = true;
+        const button = $('#confirm');
+        button.disabled = true;
         if (!t.community) {
             E.advance(t,score);
             score=50;
@@ -954,15 +1035,77 @@ function bindArenaMatch(t, match) {
                 toast('Голос сохранён');
             }
         } catch (error) { toast(error.message); }
+        finally { voting = false; button.disabled = false; }
     };
     $('#close-match')?.addEventListener('click',async () => {
-        if (!confirm('Закрыть голосование?')) return;
+        if (voting || !confirm('Закрыть голосование?')) return;
+        voting=true;
+        const button=$('#close-match');
+        button.disabled=true;
         try {
             const fresh = await api('/api/community/'+t.id+'/close',ballot);
             if (viewPage==='battle' && active?.id===t.id) applyCommunityUpdate(fresh);
         } catch (error) { toast(error.message); }
+        finally { voting=false; button.disabled=(active?.voteCount||0)<t.minimum; }
     });
 }
+function championBouts(t, winner) {
+    return t.rounds.flatMap(round=>round.matches.flatMap(match=>{
+        if (match.score==null) return [];
+        const winningId=match.tieWinner || (match.score>50?match.a:match.b);
+        const won=track(winningId);
+        if (t.rotation ? won.entrantId!==winner.entrantId : winningId!==winner.id) return [];
+        const left=match.a===winningId;
+        return [{round:round.number, opponent:track(left?match.b:match.a), score:left?match.score:100-match.score}];
+    }));
+}
+
+function championScreen(t,winner) {
+    const bouts=championBouts(t,winner);
+    const sorted=bouts.slice().sort((a,b)=>a.score-b.score);
+    const describe=bout=>bout?`${esc(bout.opponent.title)} · ${format(bout.score)}%`:'—';
+    return `<section class="panel final champion-screen" style="--champion-color:${ambientColors.get(trackArtwork(winner))?.[0]??'#aa864b'}"><div class="eyebrow">Победитель турнира</div>
+        ${coverThumb(winner,'champion-cover')}<h1>${esc(winner.title)}</h1><h2>${esc(winner.entrantName||winner.artist)}</h2>
+        <div class="stats"><div><strong>${bouts.length}</strong><small>Победы</small></div>
+        <div><strong>${bouts.length?format(bouts.reduce((sum,b)=>sum+b.score,0)/bouts.length)+'%':'—'}</strong><small>Средний результат</small></div></div>
+        <p>Самый сложный матч · ${describe(sorted[0])}</p><p>Самая уверенная победа · ${describe(sorted.at(-1))}</p>
+        <ol class="champion-path">${bouts.map(b=>`<li>Раунд ${b.round} · ${describe(b)}</li>`).join('')}</ol>
+        <div class="actions"><button id="winner-grid">Открыть сетку</button><button id="winner-export">Скачать результаты</button>
+        <button id="winner-card">Создать карточку результата</button><button id="winner-repeat">Повторить турнир</button>
+        <button class="primary" id="winner-new">Новый турнир</button></div></section>`;
+}
+function downloadWinner(t,winner) {
+    const canvas=document.createElement('canvas');
+    canvas.width=1000; canvas.height=620;
+    const c=canvas.getContext('2d');
+    c.fillStyle='#191720'; c.fillRect(0,0,1000,620);
+    c.fillStyle='#e7c883'; c.font='600 28px system-ui'; c.fillText('TRACKBATTLE / ПОБЕДИТЕЛЬ ТУРНИРА',68,100,864);
+    c.fillStyle='#f3f0f7'; c.font='700 68px system-ui'; c.fillText(winner.title,68,280,864);
+    c.font='36px system-ui'; c.fillText(winner.artist,68,356,864);
+    c.fillStyle='#bb9af8'; c.fillText(t.name,68,512,864);
+    canvas.toBlob(blob=>{if(blob) downloadFile(blob,'TrackBattle-'+t.id+'.png')});
+}
+async function repeatTournament(t) {
+    const button=$('#winner-repeat');
+    button.disabled=true;
+    try {
+        const slots=t.rounds[0].capacity;
+        const reserves=t.reserves??[];
+        if (t.community) {
+            const created=await api('/api/community',{name:t.name,slots,tracks:t.tracks,reserves,rotation:t.rotation,
+                adaptive:t.adaptive,public:!!t.public,minimum:t.minimum??1});
+            if (viewPage==='battle' && active===t) await openCommunity(created.id);
+        } else {
+            active=E.create(t.tracks,slots,t.adaptive,t.name);
+            active.reserves=reserves;
+            if(t.rotation) active.rotation=t.rotation;
+            saveLocal();
+            openBattle(active);
+        }
+    } catch(error) { toast(error.message); }
+    finally { button.disabled=false; }
+}
+
 function stats(t){let ms=t.rounds.flatMap(r=>r.matches).filter(m=>m.score!==null);let victories=new Map();for(let m of ms){let w=track(m.tieWinner||(m.score>50?m.a:m.b));let key=w.entrantName||w.artist;victories.set(key,(victories.get(key)||0)+1)}let ordered=ms.slice().sort((a,b)=>Math.abs(a.score-50)-Math.abs(b.score-50));let label=m=>m?`${esc(track(m.a).title)} / ${esc(track(m.b).title)} — ${format(m.score)}:${format(100-m.score)}`:'—';return `<section class="panel"><h2>Статистика</h2><div class="stats"><div><strong>${ms.length}</strong><small>Матчей</small></div><div><strong>${t.rounds.reduce((s,r)=>s+r.internal,0)}</strong><small>Внутренних пар</small></div><div><strong>${t.rounds.reduce((s,r)=>s+r.byes.length,0)}</strong><small>Автопроходов</small></div></div><h3>Самый близкий матч</h3><p>${label(ordered[0])}</p><h3>Самая уверенная победа</h3><p>${label(ordered.at(-1))}</p><h3>Победы по кредитам исполнителей</h3>${[...victories].sort((a,b)=>b[1]-a[1]).map(([a,n])=>`<div class="line"><span>${esc(a)}</span><strong>${n}</strong></div>`).join('')}</section>`}
 const format=n=>Number.isInteger(n)?n:n.toFixed(2);
 function saveCommunityHistory(tournament) {
@@ -1004,24 +1147,51 @@ async function restoreHistory(kind, id) {
     }
 }
 
+const archiveFilters = {status:'',query:'',sort:'date'};
+function visibleTournaments() {
+    const removed=new Set(get('tb-history-removed',[]));
+    return [...get('tb-saved',[]),...get('tb-community-history',[])]
+        .filter(t=>!removed.has((t.community?'community:':'local:')+t.id));
+}
+function tournamentType(t) {
+    return (t.rotation?'Исполнители':'Треки') + (t.community?' · Коллективный':' · Личный');
+}
 function archive() {
     const snapshots = get('tb-community-history', []);
     const known = new Set(snapshots.map(item => item.id));
     const removed = new Set(get('tb-history-removed', []));
     const historyKey = item => (item.community ? 'community:' : 'local:') + item.id;
-    const entries = [...get('tb-saved', []), ...snapshots]
-        .filter(item => !removed.has(historyKey(item)))
-        .sort((a,b) => (b.updated ?? 0) - (a.updated ?? 0));
-    const older = get('tb-community', []).filter(id => !known.has(id) && !removed.has('community:' + id));
-    const removeButton = key => `<button class="danger" data-remove-history="${esc(key)}">Удалить из истории</button>`;
+    const entries = visibleTournaments()
+        .filter(t=>(!archiveFilters.status || Boolean(t.champion)===(archiveFilters.status==='finished'))
+            && t.name.toLowerCase().includes(archiveFilters.query.trim().toLowerCase()))
+        .sort((a,b)=>archiveFilters.sort==='participants'?b.tracks.length-a.tracks.length:
+            archiveFilters.sort==='type'?tournamentType(a).localeCompare(tournamentType(b),'ru'):(b.updated??0)-(a.updated??0));
+    const older = archiveFilters.query||archiveFilters.status==='finished'?[]:get('tb-community', []).filter(id => !known.has(id) && !removed.has('community:' + id));
+    const removeButton = key => `<details class="archive-menu"><summary aria-label="Действия с турниром">•••</summary><button class="danger" data-remove-history="${esc(key)}">Удалить из истории</button></details>`;
     app.innerHTML = `<section class="archive-head"><h1>История турниров</h1><p class="muted">Счёт и сетка сохраняются в этом браузере.</p></section>
+        <div class="archive-toolbar">
+        <div class="actions" aria-label="Статус турнира">${[['','Все'],['active','Незавершённые'],['finished','Завершённые']].map(([value,label])=>`<button data-archive-status="${value}" aria-pressed="${archiveFilters.status===value}">${label}</button>`).join('')}</div>
+        <input id="archive-search" type="search" value="${esc(archiveFilters.query)}" aria-label="Поиск по истории" placeholder="Поиск турнира">
+        <select id="archive-sort" aria-label="Сортировка истории">${previewOptions([['date','По дате'],['participants','По числу участников'],['type','По типу']],archiveFilters.sort)}</select></div>
         <div class="archive-grid">${entries.map((item,index)=>`<article class="panel archive-card">
-            <small>${item.rotation?'Исполнители · ':''}${item.community?'Коллективный':'Личный'} · ${item.champion?'Завершён':'В процессе'}</small>
+            <div class="archive-collage">${item.tracks.slice(0,4).map(t=>coverThumb(t)).join('')}</div>
+            <small>${tournamentType(item)} · ${item.champion?'Завершён':'В процессе'} · ${item.updated?new Date(item.updated).toLocaleDateString('ru-RU'):'Дата не сохранена'}</small>
             <h2>${esc(item.name)}</h2>
-            <p class="muted">${progress(item)} из ${item.tracks.length-1} матчей</p>
-            <div class="actions"><button class="primary" data-resume="${index}">${item.champion?'Открыть итог':'Продолжить'}</button><button data-archive="${index}">Открыть сетку →</button>${removeButton(historyKey(item))}</div>
+            <p class="muted">${item.tracks.length} участников · ${progress(item)} из ${item.tracks.length-1} матчей</p>
+            <progress aria-label="Ход турнира" max="${Math.max(1,item.tracks.length-1)}" value="${progress(item)}"></progress>
+            ${item.champion?`<p>Победитель · ${esc(E.allTracks(item).find(t=>t.id===item.champion)?.title??'—')}</p>`:''}
+            <div class="actions"><button class="primary" data-resume="${index}">${item.champion?'Посмотреть результаты':'Продолжить'}</button><button data-archive="${index}">Открыть сетку →</button>${removeButton(historyKey(item))}</div>
         </article>`).join('')}${older.map((id,index)=>`<article class="panel archive-card"><h2>Коллективный турнир</h2><div class="actions"><button data-older-resume="${index}">Открыть турнир</button><button data-older="${index}">Открыть сетку →</button>${removeButton('community:' + id)}</div></article>`).join('')}
         ${!entries.length&&!older.length?'<div class="empty">В истории пока нет турниров.</div>':''}</div>`;
+    app.querySelectorAll('[data-archive-status]').forEach(button=>button.onclick=()=>{
+        archiveFilters.status=button.dataset.archiveStatus;archive();
+    });
+    $('#archive-sort').onchange=event=>{archiveFilters.sort=event.target.value;archive()};
+    $('#archive-search').oninput=event=>{
+        archiveFilters.query=event.target.value;
+        const caret=event.target.selectionStart;
+        archive();$('#archive-search').focus();$('#archive-search').setSelectionRange(caret,caret);
+    };
     app.querySelectorAll('[data-resume]').forEach(button => button.onclick = () => {
         const tournament = entries[Number(button.dataset.resume)];
         if (tournament.community) openCommunity(tournament.id);
@@ -1163,23 +1333,27 @@ window.addEventListener('resize', drawBracketMap);
 function history() {
     if (!active) return page('archive');
     const t = active;
+    const matchNow=curMatch(t);
+    const entriesById=new Map(E.allTracks(t).map(entry=>[entry.id,entry]));
+    const lookup=id=>entriesById.get(id)??{title:'Неизвестный трек',artist:'—'};
     const roundLinks = t.rounds.map(round => `<button data-round="${round.number}">${round.number}</button>`).join('');
     app.innerHTML = `<section class="archive-head bracket-head">
         <div class="actions"><button id="back-archive">← История</button><button id="return">К турниру →</button><button id="export-history">Скачать результаты</button></div>
         <h1>${esc(t.name)}</h1>
-        <div class="line"><p class="muted">${progress(t)} из ${t.tracks.length-1} матчей</p>${t.champion?`<strong class="champion-pill">Победитель · ${esc((track(t.champion).entrantName||track(t.champion).title))}</strong>`:''}</div>
+        <div class="line"><p class="muted">${progress(t)} из ${t.tracks.length-1} матчей</p>${t.champion?`<strong class="champion-pill">Победитель · ${esc((lookup(t.champion).entrantName||lookup(t.champion).title))}</strong>`:''}</div>
     </section>
     ${bracketMap(t)}
-    <div class="bracket-toolbar"><h2>Матчи по раундам</h2>${roundLinks}</div>
+    <div class="bracket-toolbar"><h2>Матчи по раундам</h2><button id="current-column">Текущий раунд</button>${roundLinks}
+      <input id="bracket-search" type="search" placeholder="Трек или исполнитель" aria-label="Поиск по сетке"></div>
     <div class="rounds bracket" tabindex="0" aria-label="Турнирная сетка">${t.rounds.map((round,index)=>`<section class="panel round" data-column="${round.number}">
         <h2>Раунд ${round.number}</h2><small>${round.internal} внутренних пар · ${round.byes.length} автопроходов</small>
-        ${round.byes.map(id=>`<div class="match"><strong>${esc(track(id).title)}</strong><br><small>${esc(track(id).artist)} · Автопроход</small></div>`).join('')}
+        ${round.byes.map(id=>`<div class="match"><strong>${esc(lookup(id).title)}</strong><br><small>${esc(lookup(id).artist)} · Автопроход</small></div>`).join('')}
         ${round.matches.map(match => {
             const winner = match.score === null ? null : match.tieWinner || (match.score > 50 ? match.a : match.b);
-            const sides = [match.a,match.b].map((id,side) => `<div class="match-side ${winner===id?'winner':''}">
-                <div class="grow"><strong>${esc(track(id).title)}</strong><small>${esc(track(id).artist)}</small></div>
+            const sides = [match.a,match.b].map((id,side) => `<div class="match-side ${winner===id?'winner':winner?'loser':''}">
+                ${coverThumb(lookup(id))}<div class="grow"><strong>${esc(lookup(id).title)}</strong><small>${esc(lookup(id).artist)}</small></div>
                 <b>${match.score===null?'—':format(side===0?match.score:100-match.score)+'%'}</b></div>`).join('');
-            return `<div class="match">${sides}${!t.community&&match.score!==null?`<button class="edit-result" data-edit-round="${index}" data-edit-match="${esc(match.id)}">Изменить счёт</button>`:''}</div>`;
+            return `<div class="match ${match===matchNow?'current-match':''} ${t.champion && match.score!==null && (winner===t.champion || (t.rotation&&lookup(winner).entrantId===lookup(t.champion).entrantId))?'champion-match':''}">${sides}${!t.community&&match.score!==null?`<button class="edit-result" data-edit-round="${index}" data-edit-match="${esc(match.id)}">Изменить счёт</button>`:''}</div>`;
         }).join('')}
     </section>`).join('')}</div>${t.champion?stats(t):''}`;
     const board = $('.map-board');
@@ -1190,6 +1364,18 @@ function history() {
             image.addEventListener('error', hide, {once:true});
             if (image.complete && !image.naturalWidth) hide();
         });
+        let drag;
+        viewport.onpointerdown = event => {
+            if (event.pointerType==='touch'||event.button!==0) return;
+            drag={x:event.clientX,y:event.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};
+            viewport.setPointerCapture(event.pointerId);
+        };
+        viewport.onpointermove = event => {
+            if (!drag) return;
+            viewport.scrollLeft=drag.left+drag.x-event.clientX;
+            viewport.scrollTop=drag.top+drag.y-event.clientY;
+        };
+        viewport.onpointerup=viewport.onpointercancel=()=>{drag=null};
         let zoom = 1;
         const center = () => { viewport.scrollLeft = (viewport.scrollWidth - viewport.clientWidth) / 2; };
         requestAnimationFrame(() => { drawBracketMap(); center(); });
@@ -1201,6 +1387,16 @@ function history() {
             center();
         });
     }
+    $('#current-column').onclick=()=>{
+        app.querySelector(`[data-round="${t.rounds.at(-1).number}"]`)?.click();
+        $('.rounds').scrollIntoView({block:'nearest'});
+    };
+    $('#bracket-search').oninput=event=>{
+        const query=event.target.value.trim().toLowerCase();
+        app.querySelectorAll('.rounds .match').forEach(node=>{
+            node.hidden=!!query&&!node.textContent.toLowerCase().includes(query);
+        });
+    };
     $('#back-archive').onclick = () => page('archive');
     $('#export-history').onclick = () => exportHistory(t);
     $('#return').onclick = () => t.community ? openCommunity(t.id) : openBattle(t);
@@ -1259,7 +1455,7 @@ function editMatch(tournament, roundIndex, matchId) {
 async function community(){app.innerHTML=`<header class="workspace-heading"><h1>Сообщество</h1></header><section class="panel"><h2>Присоединиться по ссылке</h2><form class="search" id="join"><input placeholder="Ссылка или ID турнира" id="join-id" required><button>Открыть</button></form></section><section class="panel"><h2>Публичные турниры</h2><div id="public-list">Загрузка...</div></section>`;$('#join').onsubmit=e=>{e.preventDefault();let v=$('#join-id').value.trim().split('#community/').at(-1);openCommunity(v)};try{let list=await api('/api/community');if(viewPage!=='community')return;$('#public-list').innerHTML=list.map((t,i)=>`<div class="saved-row"><div class="grow"><strong>${esc(t.name)}</strong><small style="display:block">${t.count} треков · ${t.finished?'Завершён':'Идёт голосование'}</small></div><button data-join="${i}">Открыть</button></div>`).join('')||'<div class="empty">Пока нет публичных турниров</div>';document.querySelectorAll('[data-join]').forEach(b=>b.onclick=()=>openCommunity(list[+b.dataset.join].id))}catch(e){if($('#public-list'))$('#public-list').textContent=e.message}}
 for(let b of document.querySelectorAll('[data-page]'))b.onclick=()=>page(b.dataset.page);
 document.querySelector('.brand').onclick=e=>{e.preventDefault();page('home')};
-window.addEventListener('keydown',e=>{if(viewPage!=='battle'||$('.versus.decided')||!curMatch(active)||['INPUT','TEXTAREA','BUTTON','SELECT'].includes(document.activeElement?.tagName))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();score=Math.max(0,Math.min(100,score+(e.key==='ArrowLeft'?1:-1)));$('#score').value=score;$('#score').dispatchEvent(new Event('input'))}else if(e.key==='Enter'&&!$('#confirm')?.disabled)$('#confirm')?.click()});
+window.addEventListener('keydown',e=>{if(viewPage!=='battle'||$('.versus.decided')||!curMatch(active)||document.querySelector('dialog[open]')||document.activeElement?.closest('input,textarea,button,select,a,iframe,summary,[contenteditable]'))return;if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();score=Math.max(0,Math.min(100,score+(e.key==='ArrowLeft'?1:-1)*(e.shiftKey?5:1)));$('#score').value=score;$('#score').dispatchEvent(new Event('input'))}else if(e.key==='Enter'&&!$('#confirm')?.disabled)$('#confirm')?.click()});
 function restoreRoute() {
     const route = location.hash;
     if (route === '#' + viewPage && app.firstElementChild) return;
@@ -1271,7 +1467,7 @@ function restoreRoute() {
         if (viewPage !== 'battle' || active?.id !== id) openCommunity(id);
     } else {
         const name = route === '#saved' ? 'archive' : route.slice(1);
-        const destination = name === 'battle' && active ? 'battle' : ['archive','community','home','artists','preview','library'].includes(name) ? name : 'home';
+        const destination = name === 'battle' && active ? 'battle' : ['archive','community','home','artists','preview','library','statistics','settings'].includes(name) ? name : 'home';
         if (viewPage !== destination || !app.firstElementChild) page(destination);
     }
 }
@@ -1309,40 +1505,77 @@ function artistTournamentStats(artist) {
         const belongs = id => matchesArtist(tracks.get(id), t.rotation);
         if (![...tracks.values()].some(track => matchesArtist(track, t.rotation))) continue;
         let played = 0, wins = 0;
+        const winningTracks=[];
         for (const round of t.rounds) {
             for (const match of round.matches) {
                 if (match.score == null || (!belongs(match.a) && !belongs(match.b))) continue;
                 played++;
-                if (belongs(match.tieWinner || (match.score > 50 ? match.a : match.b))) wins++;
+                const winningId=match.tieWinner || (match.score > 50 ? match.a : match.b);
+                if (belongs(winningId)) {
+                    wins++;
+                    winningTracks.push(tracks.get(winningId));
+                }
             }
         }
-        results.push({t, played, wins, champion:belongs(t.champion)});
+        results.push({t, played, wins, winningTracks, champion:belongs(t.champion)});
     }
     return results;
 }
 
 function artistLibrary() {
-    const entries = get(libraryKey, []).sort((a,b) => a.name.localeCompare(b.name, 'ru'));
+    const entries = get(libraryKey, []);
+    const chosen=new Set();
+    let selecting=false;
+    const ratings=new Map();
     app.innerHTML = `<header class="workspace-heading"><h1>Мои артисты</h1></header>
         <section class="panel"><div class="section-top"><h2>Подписки Spotify</h2><span class="chip">${entries.length}</span></div>
         <p class="muted">Запроси «Данные аккаунта» в Spotify. Распакуй архив и загрузи файл YourLibrary.json. Повторный импорт обновит список подписок в этом браузере.</p>
         <div class="actions library-import"><a href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">Запросить данные Spotify ↗</a>
         <label>Файл библиотеки <input id="spotify-import" type="file" accept=".json,application/json"></label></div>
-        <input id="library-filter" type="search" aria-label="Поиск по подпискам" placeholder="Найти своего артиста"></section>
+        <input id="library-filter" type="search" aria-label="Поиск по подпискам" placeholder="Найти своего артиста">
+        <div class="actions library-tools"><select id="library-sort" aria-label="Сортировка"><option value="name">По имени</option><option value="wins">По победам</option></select>
+        <button id="library-select" aria-pressed="false">Выбрать артистов</button><button id="library-start-tracks" hidden>В турнир треков</button><button id="library-start-artists" hidden>В турнир исполнителей</button></div></section>
         <div class="archive-grid" id="library-list"></div>`;
     const list = $('#library-list');
     const filter = $('#library-filter');
     const show = () => {
         const query = filter.value.trim().toLowerCase();
-        list.innerHTML = entries.filter(a => a.name.toLowerCase().includes(query)).map(a => `
-            <article class="panel archive-card"><h2><button class="library-artist" data-spotify-id="${a.id}">${esc(a.name)}</button></h2>
+        const wins=artist=>{
+            if (!ratings.has(artist.id)) ratings.set(artist.id,artistTournamentStats(artist).reduce((sum,item)=>sum+item.wins,0));
+            return ratings.get(artist.id);
+        };
+        const sorted=entries.filter(a=>a.name.toLowerCase().includes(query)).sort((a,b)=>
+            ($('#library-sort').value==='wins'?wins(b)-wins(a):0)||a.name.localeCompare(b.name,'ru'));
+        list.innerHTML = sorted.map(a=>`
+            <article class="panel archive-card">${artistAvatar(a)}
+            <h2><button class="library-artist" data-spotify-id="${a.id}" ${selecting?`aria-pressed="${chosen.has(a.id)}"`:''}>${esc(a.name)}</button></h2>
+            <small>Победы в сохранённых турнирах · ${wins(a)}</small>
             <a href="https://open.spotify.com/artist/${a.id}" target="_blank" rel="noopener noreferrer">Профиль Spotify ↗</a></article>`).join('')
             || '<div class="empty">Артисты не найдены.</div>';
+        for (const id of ['#library-start-tracks','#library-start-artists']) $(id).hidden=!chosen.size||!selecting;
     };
     filter.oninput = show;
+    $('#library-sort').onchange=show;
+    $('#library-select').onclick=()=>{
+        selecting=!selecting;chosen.clear();$('#library-select').setAttribute('aria-pressed',selecting);show();
+    };
+    for (const [selector,destination] of [['#library-start-tracks','home'],['#library-start-artists','artists']]) {
+        $(selector).onclick=()=>{
+            for (const a of entries.filter(a=>chosen.has(a.id))) {
+                const catalog=a.catalog??{id:'spotify-'+a.id,name:a.name,source:'Spotify'};
+                if (!draft.artists.some(item=>item.id===catalog.id || normalized(item.name)===normalized(catalog.name))) {
+                    draft.artists.push({...catalog,spotifyUrl:'https://open.spotify.com/artist/'+a.id,quota:16});
+                }
+            }
+            page(destination);
+        };
+    }
     list.onclick = event => {
         const button = event.target.closest('[data-spotify-id]');
-        if (button) artistLibraryCard(button.dataset.spotifyId);
+        if (!button) return;
+        const id=button.dataset.spotifyId;
+        if (!selecting) artistLibraryCard(id);
+        else { chosen.has(id)?chosen.delete(id):chosen.add(id);show();list.querySelector(`[data-spotify-id="${id}"]`)?.focus(); }
     };
     $('#spotify-import').onchange = async event => {
         const file = event.target.files[0];
@@ -1386,14 +1619,23 @@ function artistLibraryCard(artistId) {
         const artist = get(libraryKey, []).find(a => a.id === artistId);
         const results = artistTournamentStats(artist);
         const totals = results.reduce((sum, item) => [sum[0] + item.played, sum[1] + item.wins, sum[2] + Number(item.champion)], [0,0,0]);
-        dialog.innerHTML = `<div class="section-top"><h2>${esc(artist.name)}</h2><button id="library-close" aria-label="Закрыть">×</button></div>
+        const best=new Map();
+        for (const {winningTracks} of results.filter(item=>!item.t.community)) {
+            for (const track of winningTracks) {
+                const previous=best.get(track.id);
+                best.set(track.id,{title:track.title,total:(previous?.total??0)+1});
+            }
+        }
+        const leaders=[...best.values()].sort((a,b)=>b.total-a.total).slice(0,5);
+        dialog.innerHTML = `<div class="section-top">${artistAvatar(artist)}<h2>${esc(artist.name)}</h2><button id="library-close" aria-label="Закрыть">×</button></div>
             <p><a href="https://open.spotify.com/artist/${artist.id}" target="_blank" rel="noopener noreferrer">Открыть в Spotify ↗</a></p>
             <h3>Турниры</h3><div class="stats">${[results.length,...totals].map((n,i) => `<div><strong>${n}</strong><small>${['Турниры','Матчи','Победы','Титулы'][i]}</small></div>`).join('')}</div>
             ${results.map(({t,played,wins,champion},i) => `<div class="line"><button data-library-history="${i}">${esc(t.name)}</button><small>${wins}/${played}${champion?' · Чемпион':''}</small></div>`).join('')}
+            ${leaders.length?`<h3>Успешные треки в личных турнирах</h3><ol>${leaders.map(item=>`<li>${esc(item.title)} · ${item.total}</li>`).join('')}</ol>`:''}
             <h3>Релизы</h3><p class="muted">${artist.catalog ? esc([artist.catalog.name,artist.catalog.detail].filter(Boolean).join(' · ')) : 'Выбери совпадение в MusicBrainz, чтобы загрузить релизы и дискографию.'}</p>
             <div class="actions"><button id="library-match">${artist.catalog?'Сменить совпадение':'Найти в MusicBrainz'}</button>
-            ${artist.catalog?'<button id="library-refresh">Обновить релизы</button>':''}</div>
-            <div id="library-card-status" role="status"></div>
+            ${artist.catalog?'<button id="library-refresh">Обновить релизы</button><button id="library-tracks">Показать записи</button>':''}</div>
+            <div id="library-card-status" role="status"></div><div id="library-discography" class="scroll"></div>
             ${artist.checked?`<small>Проверено ${esc(new Date(artist.checked).toLocaleString('ru-RU'))} · новых при последней проверке: ${artist.releases.filter(r=>r.new).length}</small>`:''}
             <ul>${(artist.releases ?? []).map(r=>`<li>${esc(r.title)} · ${esc(r.date)}${r.new?' · Новый':''}</li>`).join('')}</ul>
             <div class="actions"><button data-builder="home" ${artist.catalog?'':'disabled'}>+ В турнир треков</button>
@@ -1410,12 +1652,12 @@ function artistLibraryCard(artistId) {
         });
         const status = dialog.querySelector('#library-card-status');
         const run = async work => {
-            dialog.querySelectorAll('#library-match, #library-refresh').forEach(item => item.disabled = true);
+            dialog.querySelectorAll('#library-match, #library-refresh, #library-tracks').forEach(item => item.disabled = true);
             status.textContent = 'Загрузка…';
             try { await work(); }
             catch (error) { if (error.name !== 'AbortError') status.textContent = error.message; }
             finally {
-                dialog.querySelectorAll('#library-match, #library-refresh').forEach(item => item.disabled = false);
+                dialog.querySelectorAll('#library-match, #library-refresh, #library-tracks').forEach(item => item.disabled = false);
             }
         };
         dialog.querySelector('#library-match').onclick = () => run(async () => {
@@ -1426,6 +1668,12 @@ function artistLibraryCard(artistId) {
                 const catalog = artists[Number(button.dataset.catalogMatch)];
                 if (catalog.id === artist.catalog?.id || update({catalog,releases:[],checked:null})) show();
             });
+        });
+        const catalogTracks=dialog.querySelector('#library-tracks');
+        if (catalogTracks) catalogTracks.onclick=()=>run(async()=>{
+            const {tracks,total}=await api('/api/artists/'+encodeURIComponent(artist.catalog.id)+'/tracks',undefined,request.signal);
+            dialog.querySelector('#library-discography').innerHTML=tracks.map(t=>`<div class="track-row">${coverThumb(t)}<div class="grow">${esc(t.title)}<small>${esc(t.date)}</small></div></div>`).join('');
+            status.textContent=`Показано ${tracks.length} из ${total} записей.`;
         });
         const refresh = dialog.querySelector('#library-refresh');
         if (refresh) refresh.onclick = () => run(async () => {
@@ -1438,4 +1686,237 @@ function artistLibraryCard(artistId) {
     dialog.showModal();
 }
 
+
+const defaultUiSettings={provider:'youtube',glow:'normal',motion:'system',density:'normal',fullscreen:false,collapsed:false};
+let uiSettings={...defaultUiSettings,...get('tb-ui-settings',{})};
+if (!matchPlayers[uiSettings.provider]) uiSettings.provider='youtube';
+const layoutRoot=$('.studio');
+let mobileMenu=false;
+
+function applyUiSettings() {
+    layoutRoot.classList.toggle('nav-collapsed',Boolean(uiSettings.collapsed));
+    layoutRoot.classList.toggle('mobile-menu',mobileMenu);
+    layoutRoot.dataset.glow=uiSettings.glow;
+    layoutRoot.dataset.motion=uiSettings.motion;
+    layoutRoot.dataset.density=uiSettings.density;
+    const mobile=matchMedia('(max-width:850px)').matches;
+    $('#nav-toggle').setAttribute('aria-expanded',String(mobile?mobileMenu:!uiSettings.collapsed));
+    $('#nav-toggle').setAttribute('aria-label',mobile?'Меню навигации':uiSettings.collapsed?'Развернуть навигацию':'Свернуть навигацию');
+}
+
+function toggleFullscreen() {
+    const action=document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.();
+    action?.catch(()=>toast('Полноэкранный режим недоступен.'));
+}
+$('#nav-toggle').onclick=()=>{
+    if (matchMedia('(max-width:850px)').matches) mobileMenu=!mobileMenu;
+    else {
+        uiSettings.collapsed=!uiSettings.collapsed;
+        put('tb-ui-settings',uiSettings);
+    }
+    applyUiSettings();
+};
+document.querySelector('.site-header nav').addEventListener('click',()=>{
+    mobileMenu=false;
+    applyUiSettings();
+});
+matchMedia('(max-width:850px)').addEventListener('change',applyUiSettings);
+
+const builderKey='tb-builder';
+function readBuilder() {
+    const saved=get(builderKey,null);
+    if (!saved) return;
+    if (Array.isArray(saved.draft?.artists) && Array.isArray(saved.draft?.tracks)) draft={...defaults(),...saved.draft};
+    rotationOrder=saved.rotationOrder==='oldest'?'oldest':'random';
+    artistSlots=bracketSizes.includes(saved.artistSlots)?saved.artistSlots:0;
+}
+let lastBuilderState='';
+function saveBuilder() {
+    const state={draft,rotationOrder,artistSlots};
+    const serialized=JSON.stringify(state);
+    if (serialized===lastBuilderState) return;
+    if (put(builderKey,state)) lastBuilderState=serialized;
+}
+function updateBuilderSummary() {
+    const box=$('#builder-summary');
+    if (!box) return;
+    const pool=eligible();
+    const available=artistCup?draft.artists.filter(a=>pool.some(t=>t.artistIds.includes(a.id)||t.sourceArtists?.includes(a.id))).length:pool.length;
+    const slots=artistCup?(artistSlots||Math.max(4,E.nextPower(available))):draft.slots;
+    const note=available<2?' · Нужно минимум два участника':available>slots?' · Есть участники сверх сетки':'';
+    box.textContent=`Артисты: ${draft.artists.length} · Треки: ${pool.length} · Сетка: ${slots}${note}`;
+}
+let builderTimer;
+for (const event of ['change','input']) app.addEventListener(event,()=>{
+    if (!inBuilder() && viewPage!=='preview') return;
+    clearTimeout(builderTimer);
+    builderTimer=setTimeout(()=>{saveBuilder();updateBuilderSummary()},180);
+});
+window.addEventListener('pagehide',saveBuilder);
+
+function downloadFile(blob, name) {
+    const url=URL.createObjectURL(blob);
+    const link=document.createElement('a');
+    link.href=url;link.download=name;link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+
+const backupArrays=['tb-saved','tb-community-history','tb-community','tb-history-removed','tb-spotify-artists','tb-presets'];
+function backup() {
+    saveBuilder();
+    const records=Object.fromEntries(backupArrays.map(key=>[key,get(key,[])]));
+    return {version:1,records,settings:uiSettings,builder:get(builderKey,null)};
+}
+function validTournament(t) {
+    return typeof t?.id==='string' && typeof t.name==='string' && Array.isArray(t.tracks)
+        && t.tracks.length>=2 && t.tracks.every(track=>typeof track?.id==='string' && typeof track.title==='string' && typeof track.artist==='string' && Array.isArray(track.artistIds))
+        && Array.isArray(t.rounds) && t.rounds.length>0 && t.rounds.every(round=>Array.isArray(round?.matches) && Array.isArray(round.byes)
+            && round.matches.every(match=>typeof match?.a==='string' && typeof match?.b==='string' && (match.score===null || Number.isFinite(match.score))));
+}
+function importBackup(data) {
+    if(data?.version!==1||!data.records) throw Error('Выбери JSON, экспортированный из настроек TrackBattle.');
+    const restored={};
+    for (const key of backupArrays) {
+        const input=data.records[key];
+        if (!Array.isArray(input)) throw Error('Файл содержит повреждённые сохранения.');
+        if (key==='tb-saved'||key==='tb-community-history') {
+            if (!input.every(validTournament)) throw Error('Файл содержит повреждённый турнир.');
+        } else if (['tb-history-removed','tb-community'].includes(key)) {
+            if (!input.every(value=>typeof value==='string')) throw Error('Файл содержит повреждённую историю.');
+        } else if (key==='tb-spotify-artists') {
+            if (!input.every(a=>/^[a-zA-Z0-9]{22}$/.test(a?.id??'') && typeof a.name==='string')) throw Error('Файл содержит повреждённую библиотеку.');
+        } else if (!input.every(p=>typeof p?.name==='string' && typeof p.settings==='object' && p.settings)) {
+            throw Error('Файл содержит повреждённый пресет.');
+        }
+        const identity=item=>typeof item==='string'?item:item.id??item.name;
+        const kept=new Map(get(key,[]).map(item=>[identity(item),item]));
+        for (const item of input) if (!kept.has(identity(item))) kept.set(identity(item),item);
+        restored[key]=[...kept.values()];
+    }
+    // Preserve this browser's draft and preferences when they already exist.
+    if (!localStorage.getItem('tb-ui-settings') && data.settings) {
+        restored['tb-ui-settings']={...defaultUiSettings,...Object.fromEntries(
+            Object.entries(data.settings).filter(([key,value])=>Object.hasOwn(defaultUiSettings,key)&&typeof value===typeof defaultUiSettings[key]))};
+    }
+    if (!draft.artists.length && !draft.tracks.length && Array.isArray(data.builder?.draft?.tracks) && Array.isArray(data.builder?.draft?.artists)) restored[builderKey]=data.builder;
+    const original=Object.fromEntries(Object.keys(restored).map(key=>[key,localStorage.getItem(key)]));
+    const written=[];
+    try {
+        for (const [key,value] of Object.entries(restored)) {
+            localStorage.setItem(key,JSON.stringify(value));written.push(key);
+        }
+    } catch (error) {
+        for (const key of written.reverse()) {
+            if (original[key]===null) localStorage.removeItem(key);
+            else localStorage.setItem(key,original[key]);
+        }
+        throw Error('Недостаточно места в браузере для восстановления.');
+    }
+    readBuilder();
+    uiSettings={...defaultUiSettings,...get('tb-ui-settings',{})};
+    if (!matchPlayers[uiSettings.provider]) uiSettings.provider='youtube';
+    applyUiSettings();
+}
+
+const presetFields=['slots','mode','quota','from','to','unknown','soloOnly','adaptive','types','selection','visibility','minimum'];
+function settingsPage() {
+    const presets=get('tb-presets',[]);
+    const controls=[
+        ['provider','Площадка для кнопки «Слушать»',[['youtube','YouTube'],['soundcloud','SoundCloud']]],
+        ['glow','Свечение арены',[['normal','Полное'],['soft','Мягкое'],['off','Выключено']]],
+        ['motion','Анимации',[['system','Как в системе'],['off','Выключены']]],
+        ['density','Плотность интерфейса',[['normal','Стандартная'],['compact','Компактная']]],
+    ];
+    app.innerHTML=`<header class="workspace-heading"><h1>Настройки</h1></header><div class="layout settings-layout">
+    <section class="panel"><h2>Интерфейс и арена</h2>
+    ${controls.map(([key,label,options])=>`<label class="field">${label}<select data-ui-setting="${key}">${previewOptions(options,uiSettings[key])}</select></label>`).join('')}
+    <label class="field"><input type="checkbox" data-ui-setting="fullscreen" ${uiSettings.fullscreen?'checked':''}> Включать полный экран при запуске личного турнира</label>
+    <h3>Горячие клавиши</h3><dl class="shortcut-list"><dt>← / →</dt><dd>Изменить оценку на 1%</dd><dt>Shift + ← / →</dt><dd>Изменить на 5%</dd><dt>Enter</dt><dd>Подтвердить счёт</dd><dt>Escape</dt><dd>Закрыть диалог</dd></dl></section>
+    <div><section class="panel"><h2>Личные сохранения</h2><p class="muted">Хранятся в этом браузере. Экспорт переносит историю, черновик, настройки и артистов. Доступ организатора коллективного турнира привязан к исходному браузеру.</p>
+    <div class="actions"><button id="backup-download">Экспорт JSON</button><label>Импорт JSON<input type="file" id="backup-upload" accept=".json,application/json"></label></div></section>
+    <section class="panel"><h2>Пресеты турнира</h2><form id="preset-form" class="search"><input name="name" required maxlength="70" placeholder="Название пресета"><button>Сохранить текущие настройки</button></form>
+    ${presets.map((preset,i)=>`<div class="line"><strong>${esc(preset.name)}</strong><button data-preset="${i}">Применить</button><button data-delete-preset="${i}" aria-label="Удалить ${esc(preset.name)}">Удалить</button></div>`).join('')}</section></div></div>`;
+    app.querySelectorAll('[data-ui-setting]').forEach(input=>input.onchange=()=>{
+        uiSettings[input.dataset.uiSetting]=input.type==='checkbox'?input.checked:input.value;
+        put('tb-ui-settings',uiSettings);applyUiSettings();
+    });
+    $('#backup-download').onclick=()=>downloadFile(new Blob([JSON.stringify(backup(),null,2)],{type:'application/json'}),'TrackBattle-backup.json');
+    $('#backup-upload').onchange=async event=>{
+        const file=event.target.files[0];
+        if (!file) return;
+        try {
+            if (file.size>30*1024*1024) throw Error('Файл слишком большой.');
+            importBackup(JSON.parse(await file.text()));
+            toast('Сохранения добавлены');
+            settingsPage();
+        } catch(error) { toast(error instanceof SyntaxError?'JSON не прочитан.':error.message); }
+        finally { event.target.value=''; }
+    };
+    $('#preset-form').onsubmit=event=>{
+        event.preventDefault();
+        const name=new FormData(event.currentTarget).get('name').trim();
+        if (!name) return;
+        if (presets.some(p=>p.name===name) && !confirm('Заменить пресет с этим названием?')) return;
+        const settings=Object.fromEntries(presetFields.map(key=>[key,draft[key]]));
+        if (put('tb-presets',[...presets.filter(p=>p.name!==name),{name,settings,rotationOrder,artistSlots}])) settingsPage();
+    };
+    app.querySelectorAll('[data-preset]').forEach(button=>button.onclick=()=>{
+        const preset=presets[Number(button.dataset.preset)];
+        for (const key of presetFields) if (Object.hasOwn(preset.settings,key)) draft[key]=preset.settings[key];
+        rotationOrder=preset.rotationOrder==='oldest'?'oldest':'random';
+        artistSlots=bracketSizes.includes(preset.artistSlots)?preset.artistSlots:0;
+        saveBuilder();page(artistCup?'artists':'home');
+    });
+    app.querySelectorAll('[data-delete-preset]').forEach(button=>button.onclick=()=>{
+        if (put('tb-presets',presets.filter((_,i)=>i!==Number(button.dataset.deletePreset)))) settingsPage();
+    });
+}
+
+function summarizeTournaments(tournaments) {
+    const artistWins=new Map(),trackWins=new Map(),artists=new Set(),tracks=new Set(),results=[];
+    const count=(table,key,name,won)=>{
+        const value=table.get(key)??{name,wins:0,matches:0};
+        value.matches++;value.wins+=Number(won);table.set(key,value);
+    };
+    for (const tournament of tournaments) {
+        const catalog=new Map(E.allTracks(tournament).map(t=>[t.id,t]));
+        const artistKey=t=>t.entrantId||t.artistIds?.[0]||normalized(t.artist);
+        for (const track of catalog.values()) {
+            for (const id of track.artistIds?.length?track.artistIds:[artistKey(track)]) artists.add(id);
+            tracks.add(track.id);
+        }
+        for (const round of tournament.rounds) for (const match of round.matches) {
+            if (match.score==null) continue;
+            const a=catalog.get(match.a),b=catalog.get(match.b);
+            if (!a||!b) continue;
+            const winner=match.tieWinner||(match.score>50?match.a:match.b);
+            const distinct=new Set();
+            for (const [side,opponent] of [[a,b],[b,a]]) {
+                count(trackWins,side.id,side.title,side.id===winner);
+                const key=artistKey(side);
+                if (!distinct.has(key)) count(artistWins,key,side.entrantName||side.artist,side.id===winner||artistKey(opponent)===key);
+                distinct.add(key);
+            }
+            results.push({title:a.title+' / '+b.title,score:Math.max(match.score,100-match.score)});
+        }
+    }
+    return {tournaments:tournaments.length,artists:artists.size,tracks:tracks.size,results,artistWins,trackWins};
+}
+function userStatistics() {
+    const tournaments=visibleTournaments();
+    app.innerHTML=`<header class="workspace-heading"><h1>Статистика</h1></header><p class="muted">По турнирам, сохранённым в этом браузере.</p>
+    ${[[false,'Турниры треков'],[true,'Турниры исполнителей']].map(([rotation,label])=>{
+        const s=summarizeTournaments(tournaments.filter(t=>Boolean(t.rotation)===rotation));
+        const sorted=s.results.slice().sort((a,b)=>a.score-b.score);
+        const rows=table=>[...table.values()].sort((a,b)=>b.wins-a.wins||b.matches-a.matches).slice(0,5)
+            .map(item=>`<li>${esc(item.name)} · ${item.wins} / ${item.matches} матчей</li>`).join('')||'<li>Нет сыгранных матчей</li>';
+        const result=value=>value?`${esc(value.title)} · ${format(value.score)}%`:'—';
+        const mean=sorted.length?format(sorted.reduce((sum,m)=>sum+m.score,0)/sorted.length)+'%':'—';
+        return `<section class="panel"><h2>${label}</h2><div class="stats">${[[s.tournaments,'Турниры'],[sorted.length,'Матчи'],[s.artists,'Артисты'],[s.tracks,'Треки'],[mean,'Средний счёт победы']].map(([value,label])=>`<div><strong>${value}</strong><small>${label}</small></div>`).join('')}</div>
+        <div class="two"><div><h3>Артисты по числу побед</h3><ol>${rows(s.artistWins)}</ol></div><div><h3>Треки по числу побед</h3><ol>${rows(s.trackWins)}</ol></div></div>
+        <p>Самый близкий матч · ${result(sorted[0])}</p><p>Самая уверенная победа · ${result(sorted.at(-1))}</p></section>`;
+    }).join('')}`;
+}
+readBuilder();
+applyUiSettings();
 restoreRoute();

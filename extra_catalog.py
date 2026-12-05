@@ -111,6 +111,7 @@ def soundcloud_matches(artist, title):
 
 
 def search(provider, q):
+    photos = {}
     if provider == 'apple':
         rows = json_request('https://itunes.apple.com/search', params={
             'term': q, 'entity': 'musicArtist', 'limit': 25,
@@ -119,6 +120,7 @@ def search(provider, q):
     elif provider == 'spotify':
         rows = spotify('search', {'q': q, 'type': 'artist', 'limit': 10}).get('artists', {}).get('items', [])
         entries = [(row['id'], row['name']) for row in rows]
+        photos = {row['id']: row['images'][0]['url'] for row in rows if row.get('images')}
     elif provider == 'youtube':
         rows = youtube(q + ' official artist', 'channel')
         entries = [(row['id']['channelId'], row['snippet']['title'].removesuffix(' - Topic')) for row in rows]
@@ -129,7 +131,7 @@ def search(provider, q):
     else:
         entries = [(q, row['artist']) for row in vk(q) if row.get('artist', '').casefold() == q.casefold()]
     return [{'id': f'{provider}-{key}', 'name': name, 'source': PROVIDERS[provider]}
-            for key, name in dict(entries).items()]
+            | ({'photo': photos[key]} if key in photos else {}) for key, name in dict(entries).items()]
 
 
 def video_link(row):
