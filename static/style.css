@@ -1078,3 +1078,35 @@ summary { cursor:pointer; padding:8px 0; }
         --battle-left-dark var(--motion-palette),--battle-right-dark var(--motion-palette),
         --battle-left-light var(--motion-palette),--battle-right-light var(--motion-palette);
 }
+
+.artist-search-bar { display:flex; gap:8px; align-items:center; }
+.artist-search-bar .search { flex:1; min-width:0; }
+#artist-history { position:relative; flex:none; }
+#artist-history summary { display:flex; list-style:none; align-items:center; gap:6px; padding:8px 10px; min-height:44px; border:1px solid var(--border); border-radius:var(--button-radius); color:var(--text); font-size:12px; }
+#artist-history[open] summary, #artist-history summary:hover { background:#a47af025; border-color:var(--accent); }
+#artist-history summary svg { width:20px; height:20px; }
+.artist-history-popover { position:absolute; z-index:6; right:0; top:calc(100% + 6px); width:min(340px,88vw); padding:12px; background:var(--panel); border:1px solid var(--border); border-radius:var(--panel-radius); box-shadow:0 12px 40px #000b; animation:history-enter 150ms ease-out; }
+.artist-history-popover select { margin-block:8px; }
+#artist-history-list { max-height: min(340px,45dvh); overflow:auto; }
+.history-artist { width:100%; gap:10px; justify-content:flex-start; text-align:left; background:transparent; border-color:transparent; }
+.history-artist small { display:block; }
+.history-artist:disabled { opacity:.78; background:#a47af018; }
+.saved-artist { position:relative; align-items:flex-start; }
+.saved-artist .remove-artist { position:absolute; right:8px; top:8px; width:44px; height:44px; padding:0; }
+.saved-artist.selected { border-color:var(--accent); background:#a47af025; }
+.saved-artist .library-artist { text-align:left; }
+.library-selection { position:sticky; bottom:14px; z-index:4; display:grid; gap:8px; box-shadow:var(--shadow-panel); }
+.library-selection[hidden] { display:none; }
+.library-undo-stack { position:fixed; right:16px; bottom:16px; z-index:12; display:grid; gap:8px; max-width:calc(100vw - 32px); }
+.library-undo { background:var(--panel); border:1px solid var(--accent); border-radius:var(--panel-radius); padding:8px 12px; display:flex; align-items:center; gap:12px; box-shadow:0 12px 40px #000b; }
+@keyframes history-enter { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:none; } }
+@media(max-width:850px) {
+    .library-selection { bottom:60px; }
+    .library-undo-stack { bottom:64px; }
+}
+@media(max-width:500px) {
+    .artist-search-bar { flex-wrap:wrap; }
+    .artist-search-bar .search { flex-basis:100%; margin-bottom:0; }
+    .artist-history-popover { right:auto; left:0; }
+}
+@media(prefers-reduced-motion:reduce) { .artist-history-popover { animation:none; } }

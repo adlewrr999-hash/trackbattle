@@ -43,7 +43,7 @@ def search_artists(query):
         result = hit["result"]
         for artist in [result["primary_artist"], *result.get("featured_artists", [])]:
             key = "genius-" + str(artist["id"])
-            artists.setdefault(key, {"id": key, "name": artist["name"], "source": "Genius", "photo": artist.get("image_url") or ""})
+            artists.setdefault(key, {"id": key, "name": artist["name"], "source": "Genius", "photo": artist.get("image_url") or "", "geniusUrl": artist.get("url") or ""})
     ordered = sorted(artists.values(), key=lambda artist: artist["name"].casefold() != query.strip().casefold())
     return {"artists": ordered, "total": len(ordered), "configured": True}
 

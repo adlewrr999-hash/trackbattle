@@ -15,7 +15,7 @@
         <nav aria-label="Разделы TrackBattle">
             <button data-page="home" aria-label="Турнир треков" title="Турнир треков"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V5l11-2v13M9 18c0 3-6 3-6 0s6-3 6 0m11-2c0 3-6 3-6 0s6-3 6 0"/></svg><span>Турнир треков</span></button>
             <button data-page="artists" aria-label="Турнир артистов" title="Турнир артистов"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-4M13 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0m4-4a4 4 0 0 1 0 8"/></svg><span>Турнир артистов</span></button>
-            <button data-page="library" aria-label="Мои артисты" title="Мои артисты"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21S2 15 2 8a5 5 0 0 1 10-1 5 5 0 0 1 10 1c0 7-10 13-10 13Z"/></svg><span>Мои артисты</span></button>
+            <button data-page="library" aria-label="Мои исполнители" title="Мои исполнители"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21S2 15 2 8a5 5 0 0 1 10-1 5 5 0 0 1 10 1c0 7-10 13-10 13Z"/></svg><span>Мои исполнители</span></button>
             <button data-page="archive" aria-label="История турниров" title="История турниров"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v5H3zM5 9v12h14V9m-9 5h4"/></svg><span>История турниров</span></button>
             <button data-page="community" aria-label="Сообщество" title="Сообщество"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M21 11a8 8 0 0 1-8 8H5l1-4a8 8 0 1 1 15-4ZM9 11h8m-8 4h5"/></svg><span>Сообщество</span></button>
             <button data-page="statistics" aria-label="Статистика" title="Статистика"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h16M7 17v-6m5 6V5m5 12V8"/></svg><span>Статистика</span></button>
@@ -35,6 +35,7 @@
     </div>
 </div>
 <div id="toast" role="status"></div>
+<div class="library-undo-stack"></div>
 <script src="engine.js"></script>
 <script src="app.js"></script>
 </body>

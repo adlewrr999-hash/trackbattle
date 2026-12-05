@@ -112,11 +112,13 @@ def soundcloud_matches(artist, title):
 
 def search(provider, q):
     photos = {}
+    profile_links = {}
     if provider == 'apple':
         rows = json_request('https://itunes.apple.com/search', params={
             'term': q, 'entity': 'musicArtist', 'limit': 25,
         }).get('results', [])
         entries = [(str(row['artistId']), row['artistName']) for row in rows if row.get('artistId')]
+        profile_links = {str(row['artistId']): {'appleUrl': row['artistLinkUrl']} for row in rows if row.get('artistId') and row.get('artistLinkUrl')}
     elif provider == 'spotify':
         rows = spotify('search', {'q': q, 'type': 'artist', 'limit': 10}).get('artists', {}).get('items', [])
         entries = [(row['id'], row['name']) for row in rows]
@@ -126,12 +128,15 @@ def search(provider, q):
         entries = [(row['id']['channelId'], row['snippet']['title'].removesuffix(' - Topic')) for row in rows]
     elif provider == 'soundcloud':
         rows = soundcloud('users', {'q': q, 'limit': 25, 'linked_partitioning': 'true'})
-        entries = [(row.get('urn') or str(row['id']), row['username'])
-                   for row in rows.get('collection', []) if row.get('username') and (row.get('urn') or row.get('id'))]
+        profiles = {row.get('urn') or str(row['id']): row for row in rows.get('collection', [])
+                    if row.get('username') and (row.get('urn') or row.get('id'))}
+        entries = [(key, row['username']) for key, row in profiles.items()]
+        photos = {key: row['avatar_url'] for key, row in profiles.items() if row.get('avatar_url')}
+        profile_links = {key: {'soundcloudUrl': row['permalink_url']} for key, row in profiles.items() if row.get('permalink_url')}
     else:
         entries = [(q, row['artist']) for row in vk(q) if row.get('artist', '').casefold() == q.casefold()]
     return [{'id': f'{provider}-{key}', 'name': name, 'source': PROVIDERS[provider]}
-            | ({'photo': photos[key]} if key in photos else {}) for key, name in dict(entries).items()]
+            | ({'photo': photos[key]} if key in photos else {}) | profile_links.get(key, {}) for key, name in dict(entries).items()]
 
 
 def video_link(row):

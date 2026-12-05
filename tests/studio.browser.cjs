@@ -96,6 +96,7 @@ if (out) fs.mkdirSync(out,{recursive:true});
  await page.locator('[data-archive-status=""]').click();await shots('08-history');
  await page.locator('[data-page=library]').click();
  const artists=['NEON','ECHO','VANTA'].map((name,i)=>({name,uri:'spotify:artist:'+String(i+1).repeat(22)}));
+ await page.locator('.library-panel summary').click();
  await page.locator('#spotify-import').setInputFiles({name:'YourLibrary.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({artists}))});
  await page.getByRole('button',{name:'NEON',exact:true}).waitFor();await shots('09-library');
  await page.locator('#library-select').click();await page.getByRole('button',{name:'NEON',exact:true}).click();

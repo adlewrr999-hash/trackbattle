@@ -65,7 +65,11 @@ function home() {
     <div class="dashboard-feature ${draft.artists.length?'has-artists':''}">${hero()}</div>
     <div class="layout dashboard-layout"><div><section class="panel search-panel"><div class="section-top"><h2>Исполнители</h2><span class="chip">${draft.artists.length} выбрано</span>
     <button id="clear-artists" ${draft.artists.length?'':'disabled'}>Очистить</button></div>
-    <form id="search-form" class="search"><input id="search" type="search" aria-label="Поиск исполнителя" placeholder="Поиск исполнителя…" value="${esc(searchTerm)}" required><button>Найти</button></form><div id="results">${resultsHtml()}</div>
+    <div class="artist-search-bar"><form id="search-form" class="search"><input id="search" type="search" aria-label="Поиск исполнителя" placeholder="Поиск исполнителя…" value="${esc(searchTerm)}" required><button>Найти</button></form>
+    <details id="artist-history" ${quickHistory.open?'open':''}><summary><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> История исполнителей</summary>
+      <div class="artist-history-popover"><input id="artist-history-search" type="search" aria-label="Поиск по истории исполнителей" placeholder="Найти сохранённого исполнителя" value="${esc(quickHistory.query)}">
+      <select id="artist-history-sort" aria-label="Сортировка истории исполнителей">${previewOptions(libraryOrders,quickHistory.sort)}</select>
+      <div id="artist-history-list"></div></div></details></div><div id="results">${resultsHtml()}</div>
     <p class="muted search-empty" ${searchResults.length?'hidden':''}>Найди артиста по имени или вставь ссылку на Яндекс Музыку или Spotify.</p><div class="search-panel-tools"><form id="artist-link-import" class="search collection-import"><input name="url" type="url" aria-label="Ссылка на артиста или коллекцию" placeholder="Ссылка Яндекс Музыки или Spotify" required value="${esc(importUrl)}"><button>Импортировать</button>${importNeedsName?'<input name="artist-name" aria-label="Имя артиста" placeholder="Имя артиста, например mightymason" maxlength="150" required>':''}</form><p id="import-status" class="muted" role="status">${esc(importStatus)}</p><div class="actions artist-tools"><button id="manual-artist">+ Добавить вручную</button></div></div></section>
     <section class="panel lineup-panel"><div class="section-top"><h2>Участники</h2><span class="chip">${draft.artists.length} выбрано</span></div><div class="artists-grid">${draft.artists.length?draft.artists.map((a,i)=>`<div class="artist">${artistAvatar(a)}<div class="grow"><strong>${esc(a.name)}</strong><small>${esc(a.detail||a.source||'Пользовательский артист')}${a.yandexUrl?` · <a href="${esc(a.yandexUrl)}" rel="noopener noreferrer" target="_blank">Яндекс Музыка ↗</a>`:''}${a.spotifyUrl?` · <a href="${esc(a.spotifyUrl)}" rel="noopener noreferrer" target="_blank">Spotify ↗</a>`:''}</small></div><button data-delartist="${i}" aria-label="Удалить">×</button></div>${draft.mode==='individual'?`<div class="artist-settings"><input type="number" min="1" max="1024" aria-label="Квота" placeholder="Треков" data-aquota="${i}" value="${a.quota||16}"><input type="number" aria-label="От года" placeholder="От года" data-afrom="${i}" value="${esc(a.from||'')}"><input type="number" aria-label="До года" placeholder="До года" data-ato="${i}" value="${esc(a.to||'')}"></div>`:''}`).join(''):'<div class="empty">Добавь первого исполнителя</div>'}</div></section><section class="panel catalog-panel"><div class="section-top"><h2>Дискографии</h2><span class="chip">${draft.tracks.length} записей</span></div><p class="muted">Загрузи треки выбранных артистов или добавь свои.</p><div class="actions"><button id="load" ${!draft.artists.length||loading?'disabled':''}>Загрузить дискографии</button><button id="archive" ${!draft.artists.length||loading?'disabled':''}>Поиск редких записей</button><button id="custom">+ Свой трек</button><button id="cancel-load" ${loading?'':'hidden'}>Прервать загрузку</button></div><div id="load-status" class="notice" role="status" ${catalogStatus?'':'hidden'}>${esc(catalogStatus)}</div></section></div><section class="panel sticky"><h2>Настройки турнира</h2><div class="field"><label>Название турнира</label><input id="name" placeholder="Мой музыкальный турнир" value="${esc(draft.name)}"></div><div ${artistCup?'hidden':''}><div class="field"><label>Размер сетки</label><div class="slots">${bracketSizes.map(n=>`<button data-slot="${n}" class="${draft.slots===n?'on':''}">${n}</button>`).join('')}</div></div><div class="field"><label>Количество треков</label><select id="mode">${[['all','Вся доступная дискография'],['equal','Поровну по исполнителям'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([v,l])=>`<option value="${v}" ${draft.mode===v?'selected':''}>${l}</option>`).join('')}</select>${draft.mode==='fixed'?`<input style="margin-top:7px" id="quota" type="number" min="1" max="1024" value="${draft.quota}">`:''}</div><details><summary>Расширенные настройки</summary><div class="field"><label>Отбор при избытке</label><select id="selection">${[['random','Случайный'],['new','Сначала новые'],['old','Сначала старые'],['album','Равномерно по релизам'],['manual','Вручную в предпросмотре']].map(([v,l])=>`<option value="${v}" ${draft.selection===v?'selected':''}>${l}</option>`).join('')}</select></div></details></div>
     ${artistCup?`<div class="field"><label for="artist-slots">Размер сетки</label>
@@ -81,7 +85,7 @@ function artistAvatar(artist) {
     return photo.startsWith('https:')?`<img class="avatar" alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(photo)}">`
         : `<span class="avatar" aria-hidden="true">${esc(artist.name.slice(0,2).toUpperCase())}</span>`;
 }
-function resultsHtml(){return searchResults.length?`<div class="scroll" style="max-height:300px">${searchResults.map((a,i)=>`<div class="result">${artistAvatar(a)}<div class="grow"><strong>${esc(a.name)}</strong><small>${esc([a.detail,a.source].filter(Boolean).join(' · '))}</small></div><button data-add="${i}" ${draft.artists.some(x=>x.id===a.id)?'disabled':''}>${draft.artists.some(x=>x.id===a.id)?'Добавлен':'Добавить'}</button></div>`).join('')}</div><div class="pagination"><button id="prev-search" ${searchOffset===0?'disabled':''}>←</button><small>${searchOffset+1}–${searchOffset+searchResults.length} / ${searchTotal}</small><button id="next-search" ${searchOffset+searchResults.length>=searchTotal?'disabled':''}>→</button></div>`:''}
+function resultsHtml(){return searchResults.length?`<div class="scroll" style="max-height:300px">${searchResults.map((a,i)=>`<div class="result">${artistAvatar(a)}<div class="grow"><strong>${esc(a.name)}</strong><small>${esc([a.detail,a.source].filter(Boolean).join(' · '))}</small></div><button data-add="${i}" ${draft.artists.some(x=>sameArtist(x,a))?'disabled':''}>${draft.artists.some(x=>sameArtist(x,a))?'Добавлен':'Добавить'}</button></div>`).join('')}</div><div class="pagination"><button id="prev-search" ${searchOffset===0?'disabled':''}>←</button><small>${searchOffset+1}–${searchOffset+searchResults.length} / ${searchTotal}</small><button id="next-search" ${searchOffset+searchResults.length>=searchTotal?'disabled':''}>→</button></div>`:''}
 const discoverySources = [
     ['MusicBrainz', '/api/artists'], ['Яндекс Музыка', '/api/yandex/search'], ['Genius', '/api/genius/search'],
     ['Apple Music', '/api/discovery/apple/artists'], ['Spotify', '/api/discovery/spotify/artists'],
@@ -117,7 +121,7 @@ function groupArtists(groups, query) {
             continue;
         }
         const catalogs = lists.flat();
-        result.push({...catalogs[0], source:catalogs.map(a=>a.source).join(' · '), photo:catalogs.find(a=>a.photo)?.photo, catalogs});
+        result.push({...catalogs[0], source:catalogs.map(a=>a.source).join(' · '), catalogs});
     }
     const exact = artist => Number(normalized(artist.name) === normalized(query));
     return result.sort((a,b) => exact(b)-exact(a) || (b.catalogs?.length ?? 1)-(a.catalogs?.length ?? 1));
@@ -218,13 +222,8 @@ async function importCollection(event) {
             const linked = {id:key + '-' + artist.id,name:artist.name,source};
             const profile = spotifyId ? {spotifyUrl:'https://open.spotify.com/artist/' + artist.id}
                 : {yandexUrl:'https://music.yandex.ru/artist/' + artist.id};
-            const existing = target.artists.find(item => normalized(item.name) === name);
-            if (existing) {
-                Object.assign(existing, profile);
-                existing.catalogs = [...new Map([...(existing.catalogs ?? [existing]), linked]
-                    .map(({id,name,source,detail}) => [id,{id,name,source,detail}])).values()];
-                continue;
-            }
+            const existing = target.artists.find(item => sameArtist(item,linked));
+            if (existing) continue;
             const groups = await discoverArtists(artist.name);
             if (draft !== target) break;
             const catalogs = groups.flatMap(group => {
@@ -232,12 +231,9 @@ async function importCollection(event) {
                 const matches = group.artists.filter(item => normalized(item.name) === name);
                 return matches.length === 1 ? matches : [];
             });
-            const primary = catalogs[0] ?? linked;
-            if (target.artists.some(item=>item.id===primary.id)) continue;
             const linkedCatalogs = spotifyId && groups.find(group=>group.source==='Spotify')?.configured===false && catalogs.length
-                ? catalogs : [...catalogs,linked];
-            target.artists.push({...primary,...profile,catalogs:linkedCatalogs,quota:16});
-            added++;
+                ? catalogs : [linked,...catalogs];
+            added+=addTournamentArtists([{...linked,...profile,catalogs:linkedCatalogs}]);
             if (!catalogs.length) unresolved++;
         }
         status(`Добавлено: ${added}.` + (unresolved ? ` Для ${unresolved} исполнителей пока доступен только источник по ссылке. Подробности будут при загрузке дискографий.` : ''));
@@ -251,6 +247,7 @@ async function importCollection(event) {
 }
 
 function bindHome(){
+bindArtistHistory();
 $('#focus-artist').onclick=()=>$('#search').focus();
 $('#clear-artists').onclick=()=>{
     if (!confirm('Очистить состав и загруженные треки этого черновика?')) return;
@@ -263,7 +260,7 @@ updateBuilderSummary();
 $('#artist-link-import').onsubmit=importCollection;
 $('#rotation-order')?.addEventListener('change', event => { rotationOrder = event.target.value; });
 $('#artist-slots')?.addEventListener('change', event => { artistSlots = Number(event.target.value); });
- $('#search-form').onsubmit=e=>{e.preventDefault();doSearch()};$('#prev-search')?.addEventListener('click',()=>doSearch(Math.max(0,searchOffset-25)));$('#next-search')?.addEventListener('click',()=>doSearch(searchOffset+25));document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{draft.artists.push({...searchResults[+b.dataset.add],quota:16});home();toast('Исполнитель добавлен. Нажми «Загрузить дискографии».')});document.querySelectorAll('[data-delartist]').forEach(b=>b.onclick=()=>{let a=draft.artists.splice(+b.dataset.delartist,1)[0];draft.tracks=draft.tracks.filter(t=>!t.sourceArtists?.includes(a.id)||draft.artists.some(z=>t.artistIds.includes(z.id)||t.sourceArtists.includes(z.id)));home()});$('#manual-artist').onclick=()=>{let n=prompt('Имя исполнителя');if(n?.trim()){draft.artists.push({id:'manual-'+id(),name:n.trim(),quota:16,detail:'Добавлен вручную'});home()}};$('#demo').onclick=demo;$('#load').onclick=()=>loadCatalog(false);$('#archive').onclick=()=>loadCatalog(true);$('#custom').onclick=custom;$('#cancel-load').onclick=()=>catalogRequest?.abort();
+ $('#search-form').onsubmit=e=>{e.preventDefault();doSearch()};$('#prev-search')?.addEventListener('click',()=>doSearch(Math.max(0,searchOffset-25)));$('#next-search')?.addEventListener('click',()=>doSearch(searchOffset+25));document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{addTournamentArtists([searchResults[+b.dataset.add]]);home();toast('Исполнитель добавлен. Нажми «Загрузить дискографии».')});document.querySelectorAll('[data-delartist]').forEach(b=>b.onclick=()=>{let a=draft.artists.splice(+b.dataset.delartist,1)[0];draft.tracks=draft.tracks.filter(t=>!t.sourceArtists?.includes(a.id)||draft.artists.some(z=>t.artistIds.includes(z.id)||t.sourceArtists.includes(z.id)));home()});$('#manual-artist').onclick=()=>{let n=prompt('Имя исполнителя');if(n?.trim()){addTournamentArtists([manualArtist(n.trim())]);home()}};$('#demo').onclick=demo;$('#load').onclick=()=>loadCatalog(false);$('#archive').onclick=()=>loadCatalog(true);$('#custom').onclick=custom;$('#cancel-load').onclick=()=>catalogRequest?.abort();
 for(let f of ['name','from','to','quota','minimum'])if($('#'+f))$('#'+f).oninput=e=>draft[f]=['quota','minimum'].includes(f)?+e.target.value:e.target.value;
 for(let f of ['mode','visibility','selection'])$('#'+f).onchange=e=>{draft[f]=e.target.value;if(f!=='selection')home()};for(let f of ['unknown','adaptive','soloOnly'])$('#'+f).onchange=e=>draft[f]=e.target.checked;
 document.querySelectorAll('[data-slot]').forEach(b=>b.onclick=()=>{draft.slots=+b.dataset.slot;home()});document.querySelectorAll('[data-type]').forEach(b=>b.onchange=()=>{draft.types=b.checked?[...draft.types,b.dataset.type]:draft.types.filter(v=>v!==b.dataset.type)});for(let f of ['quota','from','to'])document.querySelectorAll('[data-a'+f+']').forEach(b=>b.oninput=()=>draft.artists[+b.dataset['a'+f]][f]=f==='quota'?+b.value:b.value);$('#preview').onclick=()=>{if(draft.from&&draft.to&&+draft.from>+draft.to)return toast('Проверь диапазон дат');if(draft.artists.some(a=>a.from&&a.to&&+a.from>+a.to))return toast('Проверь индивидуальные даты');previewPage=0;previewFilter='';previewArtist='';previewState='';page('preview')};}
@@ -427,7 +424,7 @@ async function loadCatalog(archive) {
         if (inBuilder()) home();
     }
 }
-function custom(){let d=document.createElement('dialog');d.innerHTML=`<form id="custom-form"><h2>Добавить композицию</h2><div class="field"><label>Название</label><input name="title" required maxlength="500"></div><div class="field"><label>Исполнитель</label><input name="artist" list="artist-options" required maxlength="500"><datalist id="artist-options">${draft.artists.map(a=>`<option value="${esc(a.name)}">`).join('')}</datalist></div>${draft.artists.length?`<fieldset class="field"><legend>Участники фита</legend><div class="checks">${draft.artists.map(artist=>`<label><input type="checkbox" name="featured" value="${esc(artist.id)}"> ${esc(artist.name)}</label>`).join('')}</div></fieldset>`:''}<div class="two"><div class="field"><label>Год</label><input name="date" type="number" min="1000" max="2100"></div><div class="field"><label>Категория</label><select name="category">${Object.entries(cat).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div></div><div class="field"><label>Альбом</label><input name="album" maxlength="500"></div><div class="field"><label>Ссылка на источник или трек Яндекс Музыки</label><input name="url" type="url"></div><div class="field"><label>Альтернативные названия</label><input name="aliases" maxlength="500"></div><div class="field"><label>Источник сведений или комментарий</label><textarea name="evidence" maxlength="1000"></textarea></div><div class="field"><label>Длительность, секунд</label><input name="seconds" type="number" min="1" step="1"></div><div class="actions"><button class="primary">Добавить</button><button type="button" id="cancel-custom">Отмена</button></div></form>`;document.body.append(d);d.showModal();d.onclose=()=>d.remove();d.querySelector('#cancel-custom').onclick=()=>d.close();d.querySelector('form').onsubmit=e=>{e.preventDefault();const formData=new FormData(e.target);let x=Object.fromEntries(formData);delete x.featured;if(!x.title.trim()||!x.artist.trim())return toast('Укажи название и исполнителя.');let a=draft.artists.find(a=>a.name.toLowerCase()===x.artist.trim().toLowerCase());if(!a){a={id:'manual-'+id(),name:x.artist.trim(),quota:16};draft.artists.push(a)}if(draft.tracks.some(t=>t.title.toLowerCase()===x.title.trim().toLowerCase()&&t.artistIds.includes(a.id)&&t.category===x.category)){if(!confirm('Похожая запись уже есть. Добавить отдельную версию?'))return}const featured=formData.getAll('featured');
+function custom(){let d=document.createElement('dialog');d.innerHTML=`<form id="custom-form"><h2>Добавить композицию</h2><div class="field"><label>Название</label><input name="title" required maxlength="500"></div><div class="field"><label>Исполнитель</label><input name="artist" list="artist-options" required maxlength="500"><datalist id="artist-options">${draft.artists.map(a=>`<option value="${esc(a.name)}">`).join('')}</datalist></div>${draft.artists.length?`<fieldset class="field"><legend>Участники фита</legend><div class="checks">${draft.artists.map(artist=>`<label><input type="checkbox" name="featured" value="${esc(artist.id)}"> ${esc(artist.name)}</label>`).join('')}</div></fieldset>`:''}<div class="two"><div class="field"><label>Год</label><input name="date" type="number" min="1000" max="2100"></div><div class="field"><label>Категория</label><select name="category">${Object.entries(cat).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div></div><div class="field"><label>Альбом</label><input name="album" maxlength="500"></div><div class="field"><label>Ссылка на источник или трек Яндекс Музыки</label><input name="url" type="url"></div><div class="field"><label>Альтернативные названия</label><input name="aliases" maxlength="500"></div><div class="field"><label>Источник сведений или комментарий</label><textarea name="evidence" maxlength="1000"></textarea></div><div class="field"><label>Длительность, секунд</label><input name="seconds" type="number" min="1" step="1"></div><div class="actions"><button class="primary">Добавить</button><button type="button" id="cancel-custom">Отмена</button></div></form>`;document.body.append(d);d.showModal();d.onclose=()=>d.remove();d.querySelector('#cancel-custom').onclick=()=>d.close();d.querySelector('form').onsubmit=e=>{e.preventDefault();const formData=new FormData(e.target);let x=Object.fromEntries(formData);delete x.featured;if(!x.title.trim()||!x.artist.trim())return toast('Укажи название и исполнителя.');let a=draft.artists.find(a=>a.name.toLowerCase()===x.artist.trim().toLowerCase());if(!a){a=manualArtist(x.artist.trim());addTournamentArtists([a]);a=draft.artists.find(item=>sameArtist(item,a))}if(draft.tracks.some(t=>t.title.toLowerCase()===x.title.trim().toLowerCase()&&t.artistIds.includes(a.id)&&t.category===x.category)){if(!confirm('Похожая запись уже есть. Добавить отдельную версию?'))return}const featured=formData.getAll('featured');
 const collaborators=draft.artists.filter(artist=>artist.id!==a.id&&featured.includes(artist.id));
 draft.tracks.push({...x,title:x.title.trim(),artist:collaborators.length?a.name+' feat. '+collaborators.map(artist=>artist.name).join(', '):a.name,id:'manual-'+id(),artistIds:[a.id,...collaborators.map(artist=>artist.id)],sourceArtists:[a.id],source:'Вручную',length:x.seconds?Number(x.seconds)*1000:null,confidence:'Сведения добавлены пользователем',url:safeUrl(x.url)});draft.types=[...new Set([...draft.types,x.category])];d.close();render();toast('Композиция добавлена')}}
 function demo(){catalogRequest?.abort();catalogStatus='';draft=defaults();draft.slots=16;draft.name='Демонстрационный турнир';draft.artists=['NEON','ECHO','VANTA','NOVA'].map((name,i)=>({name,id:'demo-'+i,detail:'Вымышленный артист',quota:16}));let names=['Midnight Signal','Afterimage','Static Heart','Glass Horizon','Digital Rain','Night Drive','Pulse Zero','No Gravity','Silver Lines','Deep Blue','Soft Crash','Orbit','Lost Frequency','Blackout','Fever Dream','Last Light'];draft.tracks=names.map((title,i)=>{let a=draft.artists[i%4];return {id:'demo-t'+i,title,artist:a.name,artistIds:[a.id],sourceArtists:[a.id],date:'2025',category:'album',source:'Тестовые данные',album:'Demo release'}});draft.loaded=true;home();toast('Добавлены вымышленные тестовые композиции')}
@@ -1472,7 +1469,167 @@ function restoreRoute() {
     }
 }
 window.addEventListener('hashchange', restoreRoute);
-const libraryKey = 'tb-spotify-artists';
+const libraryKey = 'tb-artist-library';
+const legacyLibraryKey = 'tb-spotify-artists';
+
+function artistIdentities(artist) {
+    // Catalog suggestions are name matches. Only primary IDs and explicit links establish identity.
+    return new Set([artist.id,artist.catalog?.id,...(artist.verifiedIds??[])].filter(Boolean));
+}
+
+function sameArtist(a,b) {
+    const ids=artistIdentities(b);
+    return [...artistIdentities(a)].some(id=>ids.has(id));
+}
+
+function validArtist(a) {
+    return typeof a?.id==='string' && a.id.length>0 && a.id.length<=200
+        && typeof a.name==='string' && Boolean(a.name.trim())
+        && (a.verifiedIds===undefined || Array.isArray(a.verifiedIds) && a.verifiedIds.every(value=>typeof value==='string'))
+        && (a.catalog===undefined || a.catalog===null || a.catalog!==a && typeof a.catalog?.id==='string' && typeof a.catalog?.name==='string')
+        && (a.catalogs===undefined || Array.isArray(a.catalogs) && a.catalogs.every(item=>typeof item?.id==='string' && typeof item.name==='string' && typeof item.source==='string'))
+        && (a.releases===undefined || Array.isArray(a.releases) && a.releases.every(item=>typeof item?.id==='string' && typeof item.title==='string'));
+}
+
+function artistLinksForId(artist) {
+    const links={};
+    const spotify=artist.id.match(/^spotify-([A-Za-z0-9]{22})$/);
+    const yandex=artist.id.match(/^yandex-(\d{1,20})$/);
+    const youtube=artist.id.match(/^youtube-(UC[A-Za-z0-9_-]+)$/);
+    if(spotify) links.spotifyUrl='https://open.spotify.com/artist/'+spotify[1];
+    if(yandex) links.yandexUrl='https://music.yandex.ru/artist/'+yandex[1];
+    if(youtube) links.youtubeUrl='https://www.youtube.com/channel/'+youtube[1];
+    return links;
+}
+
+function storeArtist(entries, artist, addedAt = 0) {
+    const matches=entries.filter(a=>sameArtist(a,artist));
+    const previous=matches[0];
+    const {quota,from,to,...metadata}=artist;
+    const values=[...matches,{...artistLinksForId(metadata),...metadata}];
+    const latest=Math.max(addedAt,...values.map(a=>Number(a.lastAdded)||0));
+    const first=Math.min(...[addedAt,...values.map(a=>Number(a.firstAdded))].filter(n=>n>0));
+    const catalog=metadata.catalog??matches.find(a=>a.catalog)?.catalog;
+    const catalogs=[...new Map(values.flatMap(a=>a.catalogs??[]).map(item=>[item.id,item])).values()];
+    const profile={};
+    for (const key of ['photo','spotifyUrl','yandexUrl','soundcloudUrl','youtubeUrl','appleUrl','geniusUrl','detail','source']) {
+        const value=[...values].reverse().find(a=>a[key])?.[key];
+        if (value) profile[key]=value;
+    }
+    const next={...previous,...metadata,...profile,id:previous?.id??artist.id,
+        verifiedIds:[...new Set(values.flatMap(a=>[...artistIdentities(a)]))],
+        firstAdded:Number.isFinite(first)?first:0,lastAdded:latest,
+        addedCount:Math.max(...values.map(a=>Number(a.addedCount)||0))+Number(addedAt>0)};
+    if (catalog) next.catalog=catalog;
+    if (catalogs.length) next.catalogs=catalogs;
+    return [...entries.filter(a=>!matches.includes(a)),next];
+}
+
+function spotifyLibraryArtist(a) {
+    return {...a,id:'spotify-'+a.id,source:'Spotify',spotifyUrl:'https://open.spotify.com/artist/'+a.id};
+}
+
+function migrateArtistLibrary() {
+    if (localStorage.getItem(libraryKey)!==null) return;
+    let entries=[];
+    for (const artist of get(legacyLibraryKey,[])) entries=storeArtist(entries,spotifyLibraryArtist(artist));
+    for (const tournament of get('tb-saved',[])) {
+        for (const track of tournament.tracks ?? []) {
+            const soloId=!isCollaboration(track) && track.artistIds?.length===1 ? track.artistIds[0] : '';
+            const artist=tournament.rotation ? {id:track.entrantId,name:track.entrantName}
+                : {id:soloId,name:track.artist};
+            if(validArtist(artist)&&!artist.id.startsWith('demo-')&&!entries.some(item=>sameArtist(item,artist))) {
+                entries=storeArtist(entries,{...artist,source:'История турниров'});
+            }
+        }
+    }
+    for (const artist of draft.artists) if (validArtist(artist)&&!artist.id.startsWith('demo-')) entries=storeArtist(entries,artist);
+    put(libraryKey,entries);
+}
+
+function addTournamentArtists(artists) {
+    let entries=get(libraryKey,[]);
+    let count=0;
+    for (const artist of artists) {
+        if (!validArtist(artist)||draft.artists.some(item=>sameArtist(item,artist))) continue;
+        const {verifiedIds,firstAdded,lastAdded,addedCount,releases,checked,...entrant}=artist;
+        const profile=artist.catalog ? {...entrant,...artist.catalog,spotifyUrl:artist.spotifyUrl,yandexUrl:artist.yandexUrl,
+            catalogs:[...new Map([artist.catalog,...(artist.catalogs??[])].map(item=>[item.id,item])).values()]} : entrant;
+        draft.artists.push({...profile,verifiedIds:[...artistIdentities(artist)],quota:16});
+        entries=storeArtist(entries,artist,Date.now());
+        count++;
+    }
+    if (count) {put(libraryKey,entries);saveBuilder();}
+    return count;
+}
+
+function manualArtist(name) {
+    return get(libraryKey,[]).find(a=>a.id.startsWith('manual-')&&normalized(a.name)===normalized(name))
+        ?? {id:'manual-'+id(),name,detail:'Добавлен вручную',source:'Ручной ввод'};
+}
+
+function librarySort(entries, order, usage) {
+    const name=(a,b)=>a.name.localeCompare(b.name,'ru');
+    return entries.slice().sort((a,b)=>{
+        if (order==='name') return name(a,b);
+        const first=order==='usage'?(usage(b)-usage(a)||b.addedCount-a.addedCount):0;
+        return first || b.lastAdded-a.lastAdded || name(a,b);
+    });
+}
+
+const libraryOrders=[['recent','По последнему добавлению'],['name','По алфавиту'],['usage','По частоте использования']];
+const quickHistory={open:false,query:'',sort:'recent'};
+
+function bindArtistHistory() {
+    const menu=$('#artist-history');
+    const filter=$('#artist-history-search');
+    const sort=$('#artist-history-sort');
+    const list=$('#artist-history-list');
+    const usage=libraryUsage();
+    const update=()=>{
+        const query=normalized(quickHistory.query);
+        const artists=librarySort(get(libraryKey,[]),quickHistory.sort,usage).filter(a=>normalized(a.name).includes(query));
+        list.innerHTML=artists.map((a,i)=>{
+            const selected=draft.artists.some(item=>sameArtist(item,a));
+            return `<button type="button" class="history-artist" data-quick-artist="${i}" ${selected?'disabled':''}>
+                ${artistAvatar(a)}<span class="grow">${esc(a.name)}<small>${esc(a.detail||a.source||'')}</small></span>
+                ${selected?'<span aria-label="Уже в турнире">✓</span>':''}</button>`;
+        }).join('') || '<p class="muted">Сохранённые исполнители не найдены.</p>';
+        list.querySelectorAll('[data-quick-artist]').forEach(button=>button.onclick=()=>{
+            if (!addTournamentArtists([artists[Number(button.dataset.quickArtist)]])) return;
+            const top=list.scrollTop;
+            quickHistory.open=true;
+            home();
+            $('#artist-history-search').focus({preventScroll:true});
+            $('#artist-history-list').scrollTop=top;
+        });
+    };
+    menu.ontoggle=()=>{
+        if (!menu.isConnected) return;
+        quickHistory.open=menu.open;
+        if(menu.open && document.activeElement===menu.querySelector('summary')) filter.focus({preventScroll:true});
+    };
+    menu.onkeydown=event=>{
+        if(event.key==='Escape'){menu.open=false;menu.querySelector('summary').focus();event.stopPropagation();}
+    };
+    filter.oninput=()=>{quickHistory.query=filter.value;update();};
+    sort.onchange=()=>{quickHistory.sort=sort.value;update();};
+    update();
+}
+
+function libraryUsage() {
+    const index=new Map();
+    for (const tournament of visibleTournaments()) {
+        const key=(tournament.community?'community:':'local:')+tournament.id;
+        for (const t of E.allTracks(tournament)) {
+            for (const identity of [...(t.artistIds??[]),t.entrantId,t.replacementArtistId].filter(Boolean)) {
+                if(!index.has(identity)) index.set(identity,new Set());
+                index.get(identity).add(key);
+            }
+        }
+    }
+    return artist=>new Set([...artistIdentities(artist)].flatMap(identity=>[...(index.get(identity)??[])])).size;
+}
 
 function spotifyArtists(data) {
     if (!Array.isArray(data?.artists)) throw Error('Выбери файл YourLibrary.json из архива данных Spotify.');
@@ -1488,13 +1645,11 @@ function spotifyArtists(data) {
 
 function artistTournamentStats(artist) {
     const removed = new Set(get('tb-history-removed', []));
-    const normalize = name => name.trim().normalize('NFKC').toLowerCase();
-    const names = new Set([artist.name, artist.catalog?.name].filter(Boolean).map(normalize));
+    const identities=artistIdentities(artist);
     const matchesArtist = (track, rotation) => {
         if (!track) return false;
         const ids = rotation ? [track.entrantId] : [...(track.artistIds ?? []), ...(track.sourceArtists ?? [])];
-        const name = rotation ? track.entrantName : track.artist;
-        return ids.includes(artist.catalog?.id ?? '') || !!name && names.has(normalize(name));
+        return ids.some(id=>identities.has(id));
     };
     const results = [];
     for (const tournament of new Map([...get('tb-saved', []), ...get('tb-community-history', [])]
@@ -1523,81 +1678,132 @@ function artistTournamentStats(artist) {
 }
 
 function artistLibrary() {
-    const entries = get(libraryKey, []);
     const chosen=new Set();
     let selecting=false;
-    const ratings=new Map();
-    app.innerHTML = `<header class="workspace-heading"><h1>Мои артисты</h1></header>
-        <section class="panel"><div class="section-top"><h2>Подписки Spotify</h2><span class="chip">${entries.length}</span></div>
-        <p class="muted">Запроси «Данные аккаунта» в Spotify. Распакуй архив и загрузи файл YourLibrary.json. Повторный импорт обновит список подписок в этом браузере.</p>
-        <div class="actions library-import"><a href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">Запросить данные Spotify ↗</a>
-        <label>Файл библиотеки <input id="spotify-import" type="file" accept=".json,application/json"></label></div>
-        <input id="library-filter" type="search" aria-label="Поиск по подпискам" placeholder="Найти своего артиста">
-        <div class="actions library-tools"><select id="library-sort" aria-label="Сортировка"><option value="name">По имени</option><option value="wins">По победам</option></select>
-        <button id="library-select" aria-pressed="false">Выбрать артистов</button><button id="library-start-tracks" hidden>В турнир треков</button><button id="library-start-artists" hidden>В турнир исполнителей</button></div></section>
-        <div class="archive-grid" id="library-list"></div>`;
-    const list = $('#library-list');
-    const filter = $('#library-filter');
-    const show = () => {
-        const query = filter.value.trim().toLowerCase();
-        const wins=artist=>{
-            if (!ratings.has(artist.id)) ratings.set(artist.id,artistTournamentStats(artist).reduce((sum,item)=>sum+item.wins,0));
-            return ratings.get(artist.id);
-        };
-        const sorted=entries.filter(a=>a.name.toLowerCase().includes(query)).sort((a,b)=>
-            ($('#library-sort').value==='wins'?wins(b)-wins(a):0)||a.name.localeCompare(b.name,'ru'));
-        list.innerHTML = sorted.map(a=>`
-            <article class="panel archive-card">${artistAvatar(a)}
-            <h2><button class="library-artist" data-spotify-id="${a.id}" ${selecting?`aria-pressed="${chosen.has(a.id)}"`:''}>${esc(a.name)}</button></h2>
-            <small>Победы в сохранённых турнирах · ${wins(a)}</small>
-            <a href="https://open.spotify.com/artist/${a.id}" target="_blank" rel="noopener noreferrer">Профиль Spotify ↗</a></article>`).join('')
-            || '<div class="empty">Артисты не найдены.</div>';
-        for (const id of ['#library-start-tracks','#library-start-artists']) $(id).hidden=!chosen.size||!selecting;
+    const usage=libraryUsage();
+    app.innerHTML=`<header class="workspace-heading"><h1>Мои исполнители</h1></header>
+        <section class="panel library-panel">
+            <div class="section-top"><span id="library-count" class="chip"></span><button id="library-select" aria-pressed="false">Выбрать нескольких</button></div>
+            <div class="preview-filters library-tools"><input id="library-filter" type="search" aria-label="Поиск по библиотеке" placeholder="Найти своего исполнителя">
+            <select id="library-sort" aria-label="Сортировка библиотеки">${previewOptions(libraryOrders,'recent')}</select></div>
+            <details><summary>Импорт и резервная копия</summary>
+            <div class="actions library-import"><label>Подписки Spotify <input id="spotify-import" type="file" accept=".json,application/json"></label>
+            <a href="https://www.spotify.com/account/privacy/" target="_blank" rel="noopener noreferrer">Запросить YourLibrary.json ↗</a></div>
+            <div class="actions"><button id="library-export">Экспорт библиотеки</button>
+            <label>Импорт библиотеки <input id="library-import" type="file" accept=".json,application/json"></label></div></details>
+        </section><div class="archive-grid" id="library-list"></div>
+        <section class="library-selection panel" id="library-selection" aria-label="Выбранные исполнители" hidden>
+            <strong id="library-selected-count" aria-live="polite"></strong>
+            <div class="actions"><button class="primary" id="library-start-tracks">Создать турнир треков</button>
+            <button id="library-start-artists">Создать турнир исполнителей</button>
+            <button id="library-deselect">Снять выделение</button></div></section>`;
+    const list=$('#library-list');
+    const filter=$('#library-filter');
+    let shown=[];
+    const show=()=>{
+        if (viewPage!=='library' || !list.isConnected) return;
+        const entries=get(libraryKey,[]);
+        $('#library-count').textContent='Исполнителей: '+entries.length;
+        const query=normalized(filter.value);
+        shown=librarySort(entries,$('#library-sort').value,usage).filter(a=>normalized(a.name).includes(query));
+        list.innerHTML=shown.map((a,i)=>`<article class="panel archive-card saved-artist ${chosen.has(a.id)?'selected':''}">
+            <button class="remove-artist" type="button" data-library-delete="${i}" aria-label="Удалить ${esc(a.name)} из библиотеки">×</button>
+            ${artistAvatar(a)}<h2><button class="library-artist" data-library-card="${i}" ${selecting?`aria-pressed="${chosen.has(a.id)}"`:''}>${esc(a.name)}</button></h2>
+            <small>Турниров: ${usage(a)} · ${a.lastAdded?'Добавлен '+new Date(a.lastAdded).toLocaleDateString('ru-RU'):'Дата добавления неизвестна'}</small>
+            <div class="actions"><button data-library-add="${i}">Добавить в турнир</button></div></article>`).join('')
+            || '<div class="empty">Сохранённые исполнители не найдены.</div>';
+        $('#library-selection').hidden=!selecting||!chosen.size;
+        $('#library-selected-count').textContent='Выбрано: '+chosen.size;
     };
-    filter.oninput = show;
+    filter.oninput=show;
     $('#library-sort').onchange=show;
     $('#library-select').onclick=()=>{
         selecting=!selecting;chosen.clear();$('#library-select').setAttribute('aria-pressed',selecting);show();
     };
+    $('#library-deselect').onclick=()=>{chosen.clear();show();$('#library-select').focus();};
     for (const [selector,destination] of [['#library-start-tracks','home'],['#library-start-artists','artists']]) {
         $(selector).onclick=()=>{
-            for (const a of entries.filter(a=>chosen.has(a.id))) {
-                const catalog=a.catalog??{id:'spotify-'+a.id,name:a.name,source:'Spotify'};
-                if (!draft.artists.some(item=>item.id===catalog.id || normalized(item.name)===normalized(catalog.name))) {
-                    draft.artists.push({...catalog,spotifyUrl:'https://open.spotify.com/artist/'+a.id,quota:16});
-                }
-            }
+            addTournamentArtists(get(libraryKey,[]).filter(a=>chosen.has(a.id)));
             page(destination);
         };
     }
-    list.onclick = event => {
-        const button = event.target.closest('[data-spotify-id]');
-        if (!button) return;
-        const id=button.dataset.spotifyId;
-        if (!selecting) artistLibraryCard(id);
-        else { chosen.has(id)?chosen.delete(id):chosen.add(id);show();list.querySelector(`[data-spotify-id="${id}"]`)?.focus(); }
-    };
-    $('#spotify-import').onchange = async event => {
-        const file = event.target.files[0];
-        if (!file) return;
-        event.target.disabled = true;
-        try {
-            if (file.size > 20 * 1024 * 1024) throw Error('Файл больше 20 МБ. Выбери только YourLibrary.json.');
-            const previous = new Map(get(libraryKey, []).map(a => [a.id, a]));
-            const artists = spotifyArtists(JSON.parse(await file.text())).map(a => ({...previous.get(a.id), ...a}));
-            if (!artists.length && previous.size && !confirm('В файле нет подписок. Очистить список артистов?')) return;
-            if (put(libraryKey, artists)) {
-                if (viewPage === 'library') artistLibrary();
-                toast(`Импортировано артистов: ${artists.length}`);
-            }
-        } catch (error) {
-            toast(error instanceof SyntaxError ? 'Файл не удалось прочитать как JSON.' : error.message);
-        } finally {
-            event.target.disabled = false;
-            event.target.value = '';
+    list.onclick=event=>{
+        const button=event.target.closest('button');
+        if(!button) return;
+        if('libraryDelete' in button.dataset){
+            const artist=shown[Number(button.dataset.libraryDelete)];
+            if (!put(libraryKey,get(libraryKey,[]).filter(a=>a.id!==artist.id))) return;
+            chosen.delete(artist.id);
+            show();
+            offerArtistUndo(artist,show);
+            return;
+        }
+        if ('libraryAdd' in button.dataset) {
+            addTournamentArtists([shown[Number(button.dataset.libraryAdd)]]);
+            page(artistCup?'artists':'home');
+            return;
+        }
+        const index=Number(button.dataset.libraryCard);
+        const artist=shown[index];
+        if(!artist) return;
+        if(!selecting) artistLibraryCard(artist.id);
+        else {
+            chosen.has(artist.id)?chosen.delete(artist.id):chosen.add(artist.id);
+            show();
+            list.querySelector(`[data-library-card="${index}"]`)?.focus();
         }
     };
+    $('#library-export').onclick=()=>downloadFile(new Blob([JSON.stringify({version:1,artists:get(libraryKey,[])},null,2)],{type:'application/json'}),'TrackBattle-artists.json');
+    for (const [selector,spotify] of [['#spotify-import',true],['#library-import',false]]) {
+        $(selector).onchange=async event=>{
+            const input=event.currentTarget;
+            const file=input.files[0];
+            if(!file) return;
+            input.disabled=true;
+            try {
+                if(file.size>20*1024*1024) throw Error('Файл больше 20 МБ.');
+                const data=JSON.parse(await file.text());
+                const incoming=spotify?spotifyArtists(data).map(spotifyLibraryArtist):data.artists;
+                if((!spotify&&data.version!==1)||!Array.isArray(incoming)||!incoming.every(validArtist)) throw Error('Выбери JSON, экспортированный из библиотеки TrackBattle.');
+                const current=get(libraryKey,[]);
+                if(put(libraryKey,incoming.reduce((entries,artist)=>storeArtist(entries,artist),current))){
+                    show();
+                    toast('Обработано исполнителей: '+incoming.length);
+                }
+            } catch(error) {
+                toast(error instanceof SyntaxError?'Файл не удалось прочитать как JSON.':error.message);
+            } finally {input.disabled=false;input.value='';}
+        };
+    }
     show();
+}
+
+function offerArtistUndo(artist, onRestore) {
+    const notice=document.createElement('div');
+    notice.className='library-undo';
+    notice.setAttribute('role','status');
+    const message=document.createElement('span');
+    message.textContent=artist.name+' удалён из библиотеки';
+    const button=document.createElement('button');
+    button.type='button';
+    button.textContent='Отменить';
+    notice.append(message,button);
+    $('.library-undo-stack').append(notice);
+    const expires=setTimeout(()=>notice.remove(),6500);
+    button.onclick=()=>{
+        if(!put(libraryKey,storeArtist(get(libraryKey,[]),artist))) return;
+        clearTimeout(expires);notice.remove();onRestore();toast('Исполнитель восстановлен');
+    };
+}
+
+function artistProfileLinks(artist) {
+    const known=[
+        ['Spotify',artist.spotifyUrl],['Яндекс Музыка',artist.yandexUrl],['SoundCloud',artist.soundcloudUrl],
+        ['YouTube',artist.youtubeUrl],['Apple Music',artist.appleUrl],['Genius',artist.geniusUrl],
+        ['MusicBrainz',artist.catalog?.id ? 'https://musicbrainz.org/artist/'+encodeURIComponent(artist.catalog.id) :
+            recordingId.test(artist.id)?'https://musicbrainz.org/artist/'+encodeURIComponent(artist.id):''],
+    ];
+    return known.map(([site,url])=>safeUrl(url)?`<a href="${esc(safeUrl(url))}" rel="noopener noreferrer" target="_blank">${site} ↗</a>`:'').join(' ');
 }
 
 function artistLibraryCard(artistId) {
@@ -1610,13 +1816,15 @@ function artistLibraryCard(artistId) {
     };
     const update = changes => {
         const entries = get(libraryKey, []);
-        const index = entries.findIndex(a => a.id === artistId);
-        if (index < 0) return false;
-        entries[index] = {...entries[index], ...changes};
-        return put(libraryKey, entries);
+        const artist=entries.find(a=>a.id===artistId);
+        if (!artist) return false;
+        // Put the edited record first to preserve the open card's ID if a confirmed match merges two records.
+        return put(libraryKey,storeArtist([artist,...entries.filter(a=>a!==artist)],{...artist,...changes}));
     };
     const show = () => {
-        const artist = get(libraryKey, []).find(a => a.id === artistId);
+        const record=get(libraryKey,[]).find(a=>a.id===artistId);
+        if(!record){dialog.close();return;}
+        const artist=record.catalog||!recordingId.test(record.id)?record:{...record,catalog:record};
         const results = artistTournamentStats(artist);
         const totals = results.reduce((sum, item) => [sum[0] + item.played, sum[1] + item.wins, sum[2] + Number(item.champion)], [0,0,0]);
         const best=new Map();
@@ -1628,7 +1836,7 @@ function artistLibraryCard(artistId) {
         }
         const leaders=[...best.values()].sort((a,b)=>b.total-a.total).slice(0,5);
         dialog.innerHTML = `<div class="section-top">${artistAvatar(artist)}<h2>${esc(artist.name)}</h2><button id="library-close" aria-label="Закрыть">×</button></div>
-            <p><a href="https://open.spotify.com/artist/${artist.id}" target="_blank" rel="noopener noreferrer">Открыть в Spotify ↗</a></p>
+            <div class="actions">${artistProfileLinks(artist)}</div>
             <h3>Турниры</h3><div class="stats">${[results.length,...totals].map((n,i) => `<div><strong>${n}</strong><small>${['Турниры','Матчи','Победы','Титулы'][i]}</small></div>`).join('')}</div>
             ${results.map(({t,played,wins,champion},i) => `<div class="line"><button data-library-history="${i}">${esc(t.name)}</button><small>${wins}/${played}${champion?' · Чемпион':''}</small></div>`).join('')}
             ${leaders.length?`<h3>Успешные треки в личных турнирах</h3><ol>${leaders.map(item=>`<li>${esc(item.title)} · ${item.total}</li>`).join('')}</ol>`:''}
@@ -1636,17 +1844,17 @@ function artistLibraryCard(artistId) {
             <div class="actions"><button id="library-match">${artist.catalog?'Сменить совпадение':'Найти в MusicBrainz'}</button>
             ${artist.catalog?'<button id="library-refresh">Обновить релизы</button><button id="library-tracks">Показать записи</button>':''}</div>
             <div id="library-card-status" role="status"></div><div id="library-discography" class="scroll"></div>
-            ${artist.checked?`<small>Проверено ${esc(new Date(artist.checked).toLocaleString('ru-RU'))} · новых при последней проверке: ${artist.releases.filter(r=>r.new).length}</small>`:''}
+            ${artist.checked&&Array.isArray(artist.releases)?`<small>Проверено ${esc(new Date(artist.checked).toLocaleString('ru-RU'))} · новых при последней проверке: ${artist.releases.filter(r=>r.new).length}</small>`:''}
             <ul>${(artist.releases ?? []).map(r=>`<li>${esc(r.title)} · ${esc(r.date)}${r.new?' · Новый':''}</li>`).join('')}</ul>
-            <div class="actions"><button data-builder="home" ${artist.catalog?'':'disabled'}>+ В турнир треков</button>
-            <button data-builder="artists" ${artist.catalog?'':'disabled'}>+ В турнир исполнителей</button></div>`;
+            <div class="actions"><button data-builder="home">+ В турнир треков</button>
+            <button data-builder="artists">+ В турнир исполнителей</button></div>`;
         dialog.querySelector('#library-close').onclick = () => dialog.close();
         dialog.querySelectorAll('[data-library-history]').forEach(button => button.onclick = () => {
             dialog.close();
             openHistory(results[Number(button.dataset.libraryHistory)].t);
         });
         dialog.querySelectorAll('[data-builder]').forEach(button => button.onclick = () => {
-            if (!draft.artists.some(a => a.id === artist.catalog.id)) draft.artists.push({...artist.catalog, quota:16});
+            addTournamentArtists([record]);
             dialog.close();
             page(button.dataset.builder);
         });
@@ -1761,7 +1969,7 @@ function downloadFile(blob, name) {
     setTimeout(()=>URL.revokeObjectURL(url),2000);
 }
 
-const backupArrays=['tb-saved','tb-community-history','tb-community','tb-history-removed','tb-spotify-artists','tb-presets'];
+const backupArrays=['tb-saved','tb-community-history','tb-community','tb-history-removed','tb-presets',libraryKey];
 function backup() {
     saveBuilder();
     const records=Object.fromEntries(backupArrays.map(key=>[key,get(key,[])]));
@@ -1777,14 +1985,24 @@ function importBackup(data) {
     if(data?.version!==1||!data.records) throw Error('Выбери JSON, экспортированный из настроек TrackBattle.');
     const restored={};
     for (const key of backupArrays) {
-        const input=data.records[key];
+        let input=data.records[key];
+        if (key===libraryKey && input===undefined) {
+            const subscriptions=data.records[legacyLibraryKey]??[];
+            if(!Array.isArray(subscriptions)||!subscriptions.every(a=>/^[a-zA-Z0-9]{22}$/.test(a?.id??'')&&typeof a.name==='string')) {
+                throw Error('Файл содержит повреждённую библиотеку Spotify.');
+            }
+            const artists=Array.isArray(data.builder?.draft?.artists)?data.builder.draft.artists.filter(a=>validArtist(a)&&!a.id.startsWith('demo-')):[];
+            input=[...subscriptions.map(spotifyLibraryArtist),...artists];
+        }
         if (!Array.isArray(input)) throw Error('Файл содержит повреждённые сохранения.');
         if (key==='tb-saved'||key==='tb-community-history') {
             if (!input.every(validTournament)) throw Error('Файл содержит повреждённый турнир.');
         } else if (['tb-history-removed','tb-community'].includes(key)) {
             if (!input.every(value=>typeof value==='string')) throw Error('Файл содержит повреждённую историю.');
-        } else if (key==='tb-spotify-artists') {
-            if (!input.every(a=>/^[a-zA-Z0-9]{22}$/.test(a?.id??'') && typeof a.name==='string')) throw Error('Файл содержит повреждённую библиотеку.');
+        } else if (key===libraryKey) {
+            if (!input.every(validArtist)) throw Error('Файл содержит повреждённую библиотеку.');
+            restored[key]=input.reduce((entries,artist)=>storeArtist(entries,artist),get(key,[]));
+            continue;
         } else if (!input.every(p=>typeof p?.name==='string' && typeof p.settings==='object' && p.settings)) {
             throw Error('Файл содержит повреждённый пресет.');
         }
@@ -1918,5 +2136,6 @@ function userStatistics() {
     }).join('')}`;
 }
 readBuilder();
+migrateArtistLibrary();
 applyUiSettings();
 restoreRoute();
