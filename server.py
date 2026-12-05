@@ -540,7 +540,11 @@ def frontend():
     for asset in ('style.css', 'engine.js', 'app.js', 'account.js'):
         digest = hashlib.sha256((STATIC_DIR / asset).read_bytes()).hexdigest()[:16]
         html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
-    return HTMLResponse(html, headers={'Cache-Control': 'no-cache'})
+    return HTMLResponse(html, headers={
+        'Cache-Control': 'no-cache', 'X-Content-Type-Options':'nosniff',
+        'Content-Security-Policy':"script-src 'self'; base-uri 'none'; object-src 'none'; form-action 'self'",
+        'Referrer-Policy':'strict-origin-when-cross-origin',
+    })
 
 
 class FrontendFiles(StaticFiles):

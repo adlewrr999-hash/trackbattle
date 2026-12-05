@@ -8,12 +8,14 @@ const assert = require('node:assert/strict');
         let state={id:'11111111-1111-4111-8111-111111111111',revision:0,identities:['google'],data:{},nickname:'Fixture'};
         const make = async () => {
             const page = await browser.newPage();
+            let signedIn=true;
             await page.route('**/api/account**', async route=>{
+                if (!signedIn) return route.continue();
                 const path=new URL(route.request().url()).pathname;
                 if(path.endsWith('/config')) return route.fulfill({json:{enabled:true,providers:['google','spotify']}});
                 if(path.endsWith('/claim')) return route.fulfill({json:{ok:true}});
                 if(path.endsWith('/logout')) {
-                    await page.unroute('**/api/account**');
+                    signedIn=false;
                     return route.fulfill({json:{ok:true}});
                 }
                 if(route.request().method()==='PUT'){
@@ -29,8 +31,10 @@ const assert = require('node:assert/strict');
         const errors=[];
         a.on('pageerror',error=>errors.push(error.message));
         await a.addInitScript(()=>localStorage.setItem('tb-artist-library',JSON.stringify([{id:'manual-legacy',name:'Legacy artist'}])));
-        await a.goto(base+'#account');
+        await a.goto(base+'#account?auth=ok');
         await a.getByRole('heading',{name:'Личный кабинет'}).waitFor();
+        assert.equal(new URL(a.url()).hash,'#account');
+        assert.match(await a.locator('#account-status').textContent(),/Вход подтверждён/);
         assert.equal(await a.locator('[data-provider="custom:yandex"]').count(),0);
         await a.locator('#account-profile input[name=nickname]').fill('Saved username');
         await a.locator('#account-profile button').click();
@@ -52,6 +56,30 @@ const assert = require('node:assert/strict');
         await b.evaluate(()=>Account.sync());
         await b.locator('[data-page=archive]').click();
         await b.getByText('Cloud tournament',{exact:true}).waitFor();
+        await a.locator('#account-access').click();
+        await a.locator('#account-logout').click();
+        await a.getByRole('button',{name:'Войти',exact:true}).waitFor();
+        assert.equal(await a.evaluate(()=>JSON.parse(localStorage.getItem('tb-artist-library'))[0].name),'Legacy artist');
+        assert.equal(await a.evaluate(()=>localStorage.getItem('tb-saved')),null);
+        const probe=await browser.newPage();
+        await probe.goto(base+'#account-test');
+        await probe.getByLabel('Ключ проверки из Render').fill('incorrect-fixture');
+        await probe.getByRole('button',{name:'Открыть проверку на час'}).click();
+        await probe.waitForFunction(()=>Boolean(document.querySelector('#test-status')?.textContent));
+        if (process.env.TRACKBATTLE_BROWSER_TEST_KEY) {
+            await probe.getByLabel('Ключ проверки из Render').fill(process.env.TRACKBATTLE_BROWSER_TEST_KEY);
+            await probe.getByRole('button',{name:'Открыть проверку на час'}).click();
+            await probe.getByText('Закрытая проверка активна в этом браузере.').waitFor();
+            assert.equal(await probe.locator('[data-provider]').count(),3);
+            assert(await probe.locator('[data-provider="custom:yandex"] img').evaluate(img=>img.complete && img.naturalWidth>0));
+            const guest=await browser.newPage();
+            await guest.goto(base+'#account');
+            await guest.getByRole('heading',{name:'Вход в TrackBattle'}).waitFor();
+            assert.equal(await guest.locator('[data-provider]').count(),0);
+            const cancelled=await browser.newPage();
+            await cancelled.goto(base+'#account?auth=failed');
+            await cancelled.waitForFunction(()=>document.querySelector('#account-status')?.textContent.includes('не завершены'));
+        }
         assert.deepEqual(errors,[]);
         console.log('Account migration, profile, second browser and per-match sync passed');
     } finally { await browser.close(); }

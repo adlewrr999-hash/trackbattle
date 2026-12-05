@@ -12,7 +12,7 @@ async function api(url, body, signal) {
     if (offline) throw Error('Для живого поиска и коллективных турниров запустите сервер из архива.');
     const response = await fetch(url, {
         signal,
-        headers: {'Content-Type': 'application/json', 'X-Token': token},
+        headers: {'Content-Type': 'application/json', ...(url.startsWith('/api/community') ? {'X-Token':token} : {})},
         ...(body === undefined ? {} : {method: 'POST', body: JSON.stringify(body)}),
     });
     const data = await response.json();
@@ -51,8 +51,9 @@ function render(){
     else if(viewPage==='library')artistLibrary();
     else if(viewPage==='statistics')userStatistics();
     else if(viewPage==='settings')settingsPage();
+    else if(viewPage==='account-test')accountTestPage();
     else if(viewPage==='account')accountPage();
-    else if(inBuilder())home();else if(viewPage==='preview')preview();else if(viewPage==='community')community();else if(viewPage==='battle')battle();else if(viewPage==='history')history()}
+    else if(inBuilder())home();else if(viewPage==='preview')preview();else if(viewPage==='community')community();else if(viewPage==='battle')battle();else if(viewPage==='history')tournamentHistory()}
 function hero() {
     return `<section class="hero">
         <div class="hero-copy"><h2>Музыка<br>против музыки.</h2><p class="lead">${artistCup?'Сравнивай артистов. Каждый раунд — новый трек.':'Собери сетку и определи трек-победитель.'}</p>
@@ -1328,7 +1329,7 @@ function drawBracketMap() {
 
 window.addEventListener('resize', drawBracketMap);
 
-function history() {
+function tournamentHistory() {
     if (!active) return page('archive');
     const t = active;
     const matchNow=curMatch(t);
@@ -1444,7 +1445,7 @@ function editMatch(tournament, roundIndex, matchId) {
         score = 50;
         saveLocal();
         dialog.close();
-        history();
+        tournamentHistory();
     };
     document.body.append(dialog);
     update();
@@ -1465,7 +1466,7 @@ function restoreRoute() {
         if (viewPage !== 'battle' || active?.id !== id) openCommunity(id);
     } else {
         const name = route === '#saved' ? 'archive' : route.slice(1);
-        const destination = name === 'battle' && active ? 'battle' : ['archive','community','home','artists','preview','library','statistics','settings','account'].includes(name) ? name : 'home';
+        const destination = name === 'battle' && active ? 'battle' : ['archive','community','home','artists','preview','library','statistics','settings','account','account-test'].includes(name) ? name : 'home';
         if (viewPage !== destination || !app.firstElementChild) page(destination);
     }
 }
@@ -1530,11 +1531,10 @@ function spotifyLibraryArtist(a) {
     return {...a,id:'spotify-'+a.id,source:'Spotify',spotifyUrl:'https://open.spotify.com/artist/'+a.id};
 }
 
-function migrateArtistLibrary() {
-    if (localStorage.getItem(Account.scope(libraryKey))!==null) return;
+function legacyLibrary(subscriptions,tournaments,artists) {
     let entries=[];
-    for (const artist of get(legacyLibraryKey,[])) entries=storeArtist(entries,spotifyLibraryArtist(artist));
-    for (const tournament of get('tb-saved',[])) {
+    for (const artist of subscriptions) entries=storeArtist(entries,spotifyLibraryArtist(artist));
+    for (const tournament of tournaments) {
         for (const track of tournament.tracks ?? []) {
             const soloId=!isCollaboration(track) && track.artistIds?.length===1 ? track.artistIds[0] : '';
             const artist=tournament.rotation ? {id:track.entrantId,name:track.entrantName}
@@ -1544,8 +1544,13 @@ function migrateArtistLibrary() {
             }
         }
     }
-    for (const artist of draft.artists) if (validArtist(artist)&&!artist.id.startsWith('demo-')) entries=storeArtist(entries,artist);
-    put(libraryKey,entries);
+    for (const artist of artists) if (validArtist(artist)&&!artist.id.startsWith('demo-')) entries=storeArtist(entries,artist);
+    return entries;
+}
+
+function migrateArtistLibrary() {
+    if (localStorage.getItem(Account.scope(libraryKey))!==null) return;
+    put(libraryKey,legacyLibrary(get(legacyLibraryKey,[]),get('tb-saved',[]),draft.artists));
 }
 
 function addTournamentArtists(artists) {
@@ -1941,6 +1946,7 @@ function readBuilder() {
 }
 let lastBuilderState='';
 function saveBuilder() {
+    if (Account.leaving()) return;
     const state={draft,rotationOrder,artistSlots};
     const serialized=JSON.stringify(state);
     if (serialized===lastBuilderState) return;
@@ -2149,15 +2155,30 @@ function accountBadge() {
     button.onclick=()=>page('account');
 }
 
+function accountTestPage() {
+    app.innerHTML=`<header class="workspace-heading"><h1>Закрытая проверка входа</h1></header>
+        <section class="panel account-panel"><form id="account-test-form">
+        <label class="field">Ключ проверки из Render<input name="key" type="password" maxlength="128" autocomplete="off" required></label>
+        <button class="primary">Открыть проверку на час</button>
+        <p id="test-status" role="status"></p></form></section>`;
+    $('#account-test-form').onsubmit=async event=>{
+        event.preventDefault();
+        const field=event.currentTarget.elements.key;
+        const key=field.value;
+        field.value='';
+        try { await Account.unlock(key); }
+        catch(error) { $('#test-status').textContent=error.message; }
+    };
+}
+
 function accountPage() {
     const session=Account.state();
     const profile=get('profile',{});
     const choices=Account.providers().map(provider=>{
         const linked=session?.identities.includes(provider);
-        const icon=provider==='custom:yandex'
-            ? '<span aria-hidden="true" class="provider-yandex">Я</span>'
-            : `<img class="provider-logo" alt="" src="/providers/${provider}.svg">`;
-        return `<button data-provider="${esc(provider)}" ${linked?'disabled':''}>${icon}${esc(Account.label(provider))}${linked?' · Привязан':''}</button>`;
+        const logo=provider==='custom:yandex'?'yandex':provider;
+        const icon=`<img class="provider-logo" alt="" src="/providers/${logo}.svg">`;
+        return `<button data-provider="${esc(provider)}" ${linked?'disabled':''}>${icon}${esc(Account.label(provider))}${linked?' · Привязан':Account.privateProvider(provider)?' · Проверка':''}</button>`;
     }).join('');
     app.innerHTML=`<header class="workspace-heading"><h1>${session?'Личный кабинет':'Вход в TrackBattle'}</h1></header>
         <section class="panel account-panel">
@@ -2173,7 +2194,8 @@ function accountPage() {
           <button id="account-settings">Настройки</button><button id="account-logout">Выйти</button>
           <button class="danger" id="account-delete">Удалить аккаунт</button></div>`
           : '<button id="account-guest">Продолжить как гость</button>'}
-        <p id="account-status" role="status"></p></section>`;
+        ${Account.testing()?`<p>Закрытая проверка активна в этом браузере.${session?' UUID аккаунта <code>'+esc(session.id)+'</code>':''}</p>`:''}
+        <p id="account-status" role="status">${esc(Account.notice())}</p></section>`;
     const perform = async (button, action)=>{
         button.disabled=true;
         try { await action(); } catch(error) { toast(error.message); }
@@ -2206,7 +2228,19 @@ function accountPage() {
 function accountDataUpdated() {
     token=get('tb-token',token);
     accountBadge();
-    if (viewPage==='battle' || viewPage==='preview' || viewPage==='history') return;
+    if (active && (viewPage==='battle' || viewPage==='history')) {
+        if (active.community && viewPage==='battle') return;
+        const saved=get(active.community?'tb-community-history':'tb-saved',[]).find(t=>t.id===active.id);
+        if (!saved) return page('archive');
+        if (JSON.stringify(active)!==JSON.stringify(saved)) {
+            active=saved;
+            score=50;
+            document.querySelector('#edit-score')?.closest('dialog')?.close();
+            render();
+        }
+        return;
+    }
+    if (viewPage==='preview') return;
     if (document.activeElement?.matches('input,textarea,select')) return;
     if (viewPage==='settings' || inBuilder()) {
         readBuilder();

@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager, closing
 from pathlib import Path
+import secrets
 import os
 import sqlite3
 
@@ -37,7 +38,10 @@ def initialize():
     if DATABASE_URL:
         import psycopg
         with psycopg.connect(DATABASE_URL, connect_timeout=8, prepare_threshold=None) as connection:
-            connection.execute((ROOT / 'migrations' / '001_accounts.sql').read_text(encoding='utf-8'))
+            for path in sorted((ROOT / 'migrations').glob('*.sql')):
+                connection.execute(path.read_text(encoding='utf-8'))
+            connection.execute('INSERT INTO trackbattle_private.auth_signing_key VALUES (true,%s) '
+                               'ON CONFLICT DO NOTHING', (secrets.token_bytes(32),))
         return
     with connect() as connection:
         connection.execute('CREATE TABLE IF NOT EXISTS battles(id TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL, public INTEGER NOT NULL)')

@@ -1125,4 +1125,3 @@ summary { cursor:pointer; padding:8px 0; }
     .workspace-content:has(.arena) .account-toolbar { height:44px; }
 }
 .provider-logo { width:18px; height:18px; filter:invert(1); }
-.provider-yandex { width:18px; height:18px; text-align:center; color:#ff655c; font-weight:800; }
