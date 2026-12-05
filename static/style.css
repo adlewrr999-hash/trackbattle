@@ -1110,3 +1110,19 @@ summary { cursor:pointer; padding:8px 0; }
     .artist-history-popover { right:auto; left:0; }
 }
 @media(prefers-reduced-motion:reduce) { .artist-history-popover { animation:none; } }
+
+.account-toolbar { position:relative; z-index:2; display:flex; justify-content:flex-end; padding:8px clamp(12px,3vw,32px) 0; height:0; overflow:visible; pointer-events:none; }
+.account-toolbar button { min-height:36px; max-width:180px; padding:4px 10px; align-self:flex-start; pointer-events:auto; background:var(--panel); }
+.account-toolbar button img { width:26px; height:26px; object-fit:cover; border-radius:50%; }
+.account-toolbar button span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.account-panel { max-width:660px; }
+.account-panel h2 { margin-top:24px; }
+.account-panel .field { display:block; }
+.workspace-content:has(.arena) .account-toolbar { height:0; margin-bottom:0; }
+.workspace-content:has(.arena) .account-toolbar button { transform:translateY(-2px); }
+@media(max-width:850px) {
+    .account-toolbar { height:44px; padding:6px 12px 0; }
+    .workspace-content:has(.arena) .account-toolbar { height:44px; }
+}
+.provider-logo { width:18px; height:18px; filter:invert(1); }
+.provider-yandex { width:18px; height:18px; text-align:center; color:#ff655c; font-weight:800; }

@@ -1,0 +1,58 @@
+const {chromium} = require('playwright');
+const assert = require('node:assert/strict');
+
+(async () => {
+    const browser = await chromium.launch({executablePath:process.env.CHROMIUM || undefined});
+    try {
+        const base=process.env.TRACKBATTLE_URL || 'http://127.0.0.1:8000/';
+        let state={id:'11111111-1111-4111-8111-111111111111',revision:0,identities:['google'],data:{},nickname:'Fixture'};
+        const make = async () => {
+            const page = await browser.newPage();
+            await page.route('**/api/account**', async route=>{
+                const path=new URL(route.request().url()).pathname;
+                if(path.endsWith('/config')) return route.fulfill({json:{enabled:true,providers:['google','spotify']}});
+                if(path.endsWith('/claim')) return route.fulfill({json:{ok:true}});
+                if(path.endsWith('/logout')) {
+                    await page.unroute('**/api/account**');
+                    return route.fulfill({json:{ok:true}});
+                }
+                if(route.request().method()==='PUT'){
+                    const value=route.request().postDataJSON();
+                    if(value.revision!==state.revision) return route.fulfill({status:409,json:state});
+                    state={...state,revision:state.revision+1,data:value.data};
+                }
+                return route.fulfill({json:state});
+            });
+            return page;
+        };
+        const a=await make();
+        const errors=[];
+        a.on('pageerror',error=>errors.push(error.message));
+        await a.addInitScript(()=>localStorage.setItem('tb-artist-library',JSON.stringify([{id:'manual-legacy',name:'Legacy artist'}])));
+        await a.goto(base+'#account');
+        await a.getByRole('heading',{name:'Личный кабинет'}).waitFor();
+        assert.equal(await a.locator('[data-provider="custom:yandex"]').count(),0);
+        await a.locator('#account-profile input[name=nickname]').fill('Saved username');
+        await a.locator('#account-profile button').click();
+        a.once('dialog',dialog=>dialog.accept());
+        await a.locator('#account-import').click();
+        await a.waitForFunction(()=>Account.state()?.data?.['tb-artist-library']?.[0]?.name==='Legacy artist');
+
+        const b=await make();
+        await b.goto(base+'#library');
+        await b.getByRole('button',{name:'Legacy artist',exact:true}).waitFor();
+        await b.getByRole('button',{name:'Saved username',exact:true}).waitFor();
+        await a.evaluate(()=>{
+            const tracks=[1,2].map(n=>({id:'s'+n,title:'Song '+n,artist:'Artist '+n,artistIds:['a'+n]}));
+            active=E.create(tracks,4,false,'Cloud tournament');saveLocal();openBattle(active);
+        });
+        await a.locator('[data-score="70"]').click();
+        await a.locator('#confirm').click();
+        await a.waitForFunction(()=>Boolean(Account.state()?.data?.['tb-saved']?.[0]?.champion));
+        await b.evaluate(()=>Account.sync());
+        await b.locator('[data-page=archive]').click();
+        await b.getByText('Cloud tournament',{exact:true}).waitFor();
+        assert.deepEqual(errors,[]);
+        console.log('Account migration, profile, second browser and per-match sync passed');
+    } finally { await browser.close(); }
+})().catch(error=>{console.error(error);process.exit(1)});

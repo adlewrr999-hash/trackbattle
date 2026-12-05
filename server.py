@@ -1,7 +1,6 @@
 """Local-first TrackBattle API. Only permitted MusicBrainz metadata; no streaming."""
 from pathlib import Path
-import os, time, uuid, json, sqlite3, secrets, hashlib, random, re
-from contextlib import contextmanager, closing
+import os, time, uuid, json, secrets, hashlib, random, re
 from catalog import mb, recording
 from genius_catalog import artist_tracks, search_artists, song_links
 from yandex_music import artist_page_name, collection_artists, public_page
@@ -15,8 +14,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from typing import Literal, Optional
 ROOT=Path(__file__).parent
-DB=Path(os.environ.get('TRACKBATTLE_DB',str(ROOT/'trackbattle.sqlite3')))
+from storage import DATABASE_URL, connect, initialize
+from accounts import router as accounts_router
 app=FastAPI(title='TrackBattle',version='0.1.0')
+app.include_router(accounts_router)
 @app.get('/api/health')
 def health():return {'ok':True,'provider':'MusicBrainz'}
 class CollectionLink(BaseModel):
@@ -273,18 +274,7 @@ def archive(artist_id:uuid.UUID,offset:int=Query(0,ge=0,le=1000000)):
         'notice': 'Кандидаты MusicBrainz по названию и комментарию. Статус выпуска не подтверждён.',
     }
 
-# Local server community: capability tokens, SQLite transactions, no account system yet.
-@contextmanager
-def connect():
-    with closing(sqlite3.connect(DB, timeout=15)) as connection, connection:
-        connection.row_factory = sqlite3.Row
-        yield connection
-
-
-DB.parent.mkdir(parents=True, exist_ok=True)
-with connect() as c:
-    c.execute('CREATE TABLE IF NOT EXISTS battles(id TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL, public INTEGER NOT NULL)')
-    c.execute('CREATE TABLE IF NOT EXISTS votes(battle TEXT, match TEXT, voter TEXT, score INTEGER, PRIMARY KEY(battle,match,voter))')
+initialize()
 
 def token_hash(t):return hashlib.sha256(t.encode()).hexdigest()
 def auth(t):
@@ -397,16 +387,19 @@ def round_for(ts,cap,adaptive,seed,index):
         if rng.random()<.5:p.reverse()
     return {'number':index+1,'capacity':cap,'byes':[t['id'] for t in byes],'internal':sum(bool(set(a['artistIds'])&set(z['artistIds'])) for a,z in pairs),'matches':[{'id':f'{index+1}-{i+1}','a':a['id'],'b':z['id'],'score':None} for i,(a,z) in enumerate(pairs)]}
 
-def load(c,bid):
-    r=c.execute('SELECT * FROM battles WHERE id=?',(bid,)).fetchone()
+def load(c,bid,lock=False):
+    if lock and not DATABASE_URL:
+        c.execute('BEGIN IMMEDIATE')
+    suffix = ' FOR UPDATE' if lock and DATABASE_URL else ''
+    r=c.execute('SELECT * FROM battles WHERE id=?' + suffix,(bid,)).fetchone()
     if not r:raise HTTPException(404,'Турнир не найден')
     return r,json.loads(r['state'])
 def current(s):return next((m for m in s['rounds'][-1]['matches'] if m['score'] is None),None)
 def view(c,r,s,token):
     t=token_hash(token) if token else '';m=current(s);v=None;count=0
     if m:
-        count=c.execute('SELECT count(*) FROM votes WHERE battle=? AND match=?',(s['id'],m['id'])).fetchone()[0]
-        row=c.execute('SELECT score FROM votes WHERE battle=? AND match=? AND voter=?',(s['id'],m['id'],t)).fetchone();v=row[0] if row else None
+        count=c.execute('SELECT count(*) AS total FROM votes WHERE battle=? AND match=?',(s['id'],m['id'])).fetchone()['total']
+        row=c.execute('SELECT score FROM votes WHERE battle=? AND match=? AND voter=?',(s['id'],m['id'],t)).fetchone();v=row['score'] if row else None
     visible = {key: value for key, value in s.items() if key != 'reserves'}
     return {**visible,'owner':secrets.compare_digest(t,r['owner']),'voteCount':count,'myVote':v}
 @app.post('/api/community')
@@ -430,12 +423,13 @@ def new_battle(body:BattleIn,x_token:Optional[str]=Header(None)):
         s['rotation'] = body.rotation
     if reserves:
         s['reserves'] = list(reserves.values())
-    with connect() as c:c.execute('INSERT INTO battles VALUES(?,?,?,?)',(bid,owner,json.dumps(s,ensure_ascii=False),int(body.public)))
+    with connect() as c:c.execute('INSERT INTO battles(id,owner,state,public) VALUES(?,?,?,?)',(bid,owner,json.dumps(s,ensure_ascii=False),int(body.public)))
     return {'id':bid}
 @app.get('/api/community')
 def public_battles():
-    with connect() as c:rows=c.execute('SELECT state FROM battles WHERE public=1 ORDER BY rowid DESC LIMIT 100').fetchall()
-    return [{'id':s['id'],'name':s['name'],'count':len(s['tracks']),'finished':bool(s['champion'])} for s in map(lambda r:json.loads(r[0]),rows)]
+    order = 'created_at' if DATABASE_URL else 'rowid'
+    with connect() as c:rows=c.execute(f'SELECT state FROM battles WHERE public=1 ORDER BY {order} DESC LIMIT 100').fetchall()
+    return [{'id':s['id'],'name':s['name'],'count':len(s['tracks']),'finished':bool(s['champion'])} for s in map(lambda r:json.loads(r['state']),rows)]
 @app.get('/api/community/{bid}')
 def get_battle(bid:str,x_token:Optional[str]=Header(None)):
     with connect() as c:r,s=load(c,bid);return view(c,r,s,x_token)
@@ -443,8 +437,7 @@ def get_battle(bid:str,x_token:Optional[str]=Header(None)):
 def replace_track(bid: str, body: ReplaceTrack, x_token: Optional[str] = Header(None)):
     organizer = auth(x_token)
     with connect() as connection:
-        connection.execute('BEGIN IMMEDIATE')
-        row, state = load(connection, bid)
+        row, state = load(connection, bid, lock=True)
         if not secrets.compare_digest(organizer, row['owner']):
             raise HTTPException(403, 'Только организатор может заменить трек.')
         match = current(state)
@@ -508,7 +501,7 @@ def replace_track(bid: str, body: ReplaceTrack, x_token: Optional[str] = Header(
 def vote(bid:str,body:Vote,x_token:Optional[str]=Header(None)):
     voter=auth(x_token)
     with connect() as c:
-        c.execute('BEGIN IMMEDIATE');r,s=load(c,bid);m=current(s)
+        r,s=load(c,bid,lock=True);m=current(s)
         if not m or m['id'] != body.match or body.ballot != (2 if m.get('revote') else 1) or body.revision != m.get('revision', 0):
             raise HTTPException(409, 'Это голосование уже закрыто. Обновите матч.')
         c.execute('INSERT INTO votes VALUES(?,?,?,?) ON CONFLICT(battle,match,voter) DO UPDATE SET score=excluded.score',(bid,body.match,voter,body.score));return view(c,r,s,x_token)
@@ -516,12 +509,12 @@ def vote(bid:str,body:Vote,x_token:Optional[str]=Header(None)):
 def close(bid:str,body:Close,x_token:Optional[str]=Header(None)):
     owner=auth(x_token)
     with connect() as c:
-        c.execute('BEGIN IMMEDIATE');r,s=load(c,bid)
+        r,s=load(c,bid,lock=True)
         if not secrets.compare_digest(owner,r['owner']):raise HTTPException(403,'Только организатор')
         m=current(s)
         if not m or m['id'] != body.match or body.ballot != (2 if m.get('revote') else 1) or body.revision != m.get('revision', 0):
             raise HTTPException(409, 'Это голосование уже закрыто. Обновите матч.')
-        v=c.execute('SELECT count(*),sum(score) FROM votes WHERE battle=? AND match=?',(bid,m['id'])).fetchone();count,total=v
+        v=c.execute('SELECT count(*) AS count,sum(score) AS total FROM votes WHERE battle=? AND match=?',(bid,m['id'])).fetchone();count,total=v['count'],v['total']
         if count<s['minimum']:raise HTTPException(409,'Недостаточно голосов')
         if total==50*count:
             if not m.get('revote'):
@@ -544,7 +537,7 @@ STATIC_DIR = ROOT / 'static'
 @app.api_route('/index.html', methods=['GET', 'HEAD'], include_in_schema=False)
 def frontend():
     html = (STATIC_DIR / 'index.html').read_text(encoding='utf-8')
-    for asset in ('style.css', 'engine.js', 'app.js'):
+    for asset in ('style.css', 'engine.js', 'app.js', 'account.js'):
         digest = hashlib.sha256((STATIC_DIR / asset).read_bytes()).hexdigest()[:16]
         html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
     return HTMLResponse(html, headers={'Cache-Control': 'no-cache'})

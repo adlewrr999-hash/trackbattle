@@ -4,8 +4,8 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const cat={album:'Альбом',single:'Сингл',ep:'EP',other:'Другие / фиты',mixtape:'Микстейп',remix:'Ремикс',live:'Live',instrumental:'Инструментал',demo:'Демо',unreleased:'Невышедший',deleted:'Удалённый',snippet:'Отрывок',alternate:'Альтернативная версия',exclusive:'Эксклюзив',lost:'Утраченная запись',unconfirmed:'Не подтверждён'};
 const defaults=()=>({artists:[],tracks:[],slots:16,mode:'equal',quota:16,from:'',to:'',unknown:true,soloOnly:false,adaptive:true,types:['album','single','ep','mixtape','other'],selection:'random',name:'',visibility:'private',minimum:1,excluded:[],loaded:false});
 let draft=defaults(), searchResults=[],searchOffset=0,searchTotal=0,searchTerm='',active=null,score=50,previewFilter='',previewPage=0,loading=false,poll=null,viewPage='home';
-function get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}}
-function put(k,v){try{localStorage.setItem(k,JSON.stringify(v));return true}catch{toast('Не удалось сохранить в браузере.');return false}}
+function get(k,d){try{return JSON.parse(localStorage.getItem(Account.scope(k)))??d}catch{return d}}
+function put(k,v){try{localStorage.setItem(Account.scope(k),JSON.stringify(v));if(Account.tracks(k)) Account.queue();return true}catch{toast('Не удалось сохранить в браузере.');return false}}
 let token=get('tb-token','');if(!token){token=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');put('tb-token',token)}
 function toast(s){let t=$('#toast');t.textContent=s;t.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.style.display='none',4500)}
 async function api(url, body, signal) {
@@ -51,6 +51,7 @@ function render(){
     else if(viewPage==='library')artistLibrary();
     else if(viewPage==='statistics')userStatistics();
     else if(viewPage==='settings')settingsPage();
+    else if(viewPage==='account')accountPage();
     else if(inBuilder())home();else if(viewPage==='preview')preview();else if(viewPage==='community')community();else if(viewPage==='battle')battle();else if(viewPage==='history')history()}
 function hero() {
     return `<section class="hero">
@@ -1464,7 +1465,7 @@ function restoreRoute() {
         if (viewPage !== 'battle' || active?.id !== id) openCommunity(id);
     } else {
         const name = route === '#saved' ? 'archive' : route.slice(1);
-        const destination = name === 'battle' && active ? 'battle' : ['archive','community','home','artists','preview','library','statistics','settings'].includes(name) ? name : 'home';
+        const destination = name === 'battle' && active ? 'battle' : ['archive','community','home','artists','preview','library','statistics','settings','account'].includes(name) ? name : 'home';
         if (viewPage !== destination || !app.firstElementChild) page(destination);
     }
 }
@@ -1530,7 +1531,7 @@ function spotifyLibraryArtist(a) {
 }
 
 function migrateArtistLibrary() {
-    if (localStorage.getItem(libraryKey)!==null) return;
+    if (localStorage.getItem(Account.scope(libraryKey))!==null) return;
     let entries=[];
     for (const artist of get(legacyLibraryKey,[])) entries=storeArtist(entries,spotifyLibraryArtist(artist));
     for (const tournament of get('tb-saved',[])) {
@@ -2012,24 +2013,25 @@ function importBackup(data) {
         restored[key]=[...kept.values()];
     }
     // Preserve this browser's draft and preferences when they already exist.
-    if (!localStorage.getItem('tb-ui-settings') && data.settings) {
+    if (!localStorage.getItem(Account.scope('tb-ui-settings')) && data.settings) {
         restored['tb-ui-settings']={...defaultUiSettings,...Object.fromEntries(
             Object.entries(data.settings).filter(([key,value])=>Object.hasOwn(defaultUiSettings,key)&&typeof value===typeof defaultUiSettings[key]))};
     }
     if (!draft.artists.length && !draft.tracks.length && Array.isArray(data.builder?.draft?.tracks) && Array.isArray(data.builder?.draft?.artists)) restored[builderKey]=data.builder;
-    const original=Object.fromEntries(Object.keys(restored).map(key=>[key,localStorage.getItem(key)]));
+    const original=Object.fromEntries(Object.keys(restored).map(key=>[key,localStorage.getItem(Account.scope(key))]));
     const written=[];
     try {
         for (const [key,value] of Object.entries(restored)) {
-            localStorage.setItem(key,JSON.stringify(value));written.push(key);
+            localStorage.setItem(Account.scope(key),JSON.stringify(value));written.push(key);
         }
     } catch (error) {
         for (const key of written.reverse()) {
-            if (original[key]===null) localStorage.removeItem(key);
-            else localStorage.setItem(key,original[key]);
+            if (original[key]===null) localStorage.removeItem(Account.scope(key));
+            else localStorage.setItem(Account.scope(key),original[key]);
         }
         throw Error('Недостаточно места в браузере для восстановления.');
     }
+    Account.queue();
     readBuilder();
     uiSettings={...defaultUiSettings,...get('tb-ui-settings',{})};
     if (!matchPlayers[uiSettings.provider]) uiSettings.provider='youtube';
@@ -2135,7 +2137,97 @@ function userStatistics() {
         <p>Самый близкий матч · ${result(sorted[0])}</p><p>Самая уверенная победа · ${result(sorted.at(-1))}</p></section>`;
     }).join('')}`;
 }
-readBuilder();
-migrateArtistLibrary();
-applyUiSettings();
-restoreRoute();
+
+function accountBadge() {
+    const session=Account.state();
+    const profile=get('profile',{});
+    const photo=safeUrl(profile.avatar||session?.avatar);
+    const button=$('#account-access');
+    button.innerHTML=session
+        ? `${photo.startsWith('https:')?`<img alt="" referrerpolicy="no-referrer" src="${esc(photo)}">`:''}<span>${esc(profile.nickname||session.nickname||'Аккаунт')}</span>`
+        : 'Войти';
+    button.onclick=()=>page('account');
+}
+
+function accountPage() {
+    const session=Account.state();
+    const profile=get('profile',{});
+    const choices=Account.providers().map(provider=>{
+        const linked=session?.identities.includes(provider);
+        const icon=provider==='custom:yandex'
+            ? '<span aria-hidden="true" class="provider-yandex">Я</span>'
+            : `<img class="provider-logo" alt="" src="/providers/${provider}.svg">`;
+        return `<button data-provider="${esc(provider)}" ${linked?'disabled':''}>${icon}${esc(Account.label(provider))}${linked?' · Привязан':''}</button>`;
+    }).join('');
+    app.innerHTML=`<header class="workspace-heading"><h1>${session?'Личный кабинет':'Вход в TrackBattle'}</h1></header>
+        <section class="panel account-panel">
+        ${session?`<form id="account-profile"><label class="field">Никнейм<input name="nickname" maxlength="60" required value="${esc(profile.nickname||session.nickname)}"></label>
+          <label class="field">URL аватара<input name="avatar" type="url" maxlength="1000" value="${esc(profile.avatar||session.avatar)}"></label>
+          <button class="primary">Сохранить профиль</button></form>
+          <h2>Способы входа</h2><p class="muted">${esc(session.identities.map(Account.label).join(' · '))}</p>`
+          : '<p class="muted">Аккаунт хранит турниры, исполнителей и настройки между устройствами.</p>'}
+        <div class="actions">${choices||'<p class="muted">Подтверждённые способы входа пока недоступны.</p>'}</div>
+        ${!session&&choices?'<label><input id="account-transfer" type="checkbox"> Перенести гостевые сохранения этого браузера в мой аккаунт</label>':''}
+        ${session?`<h2>Мои данные</h2><div class="actions">
+          <button id="account-import">Перенести гостевые данные</button><button id="account-export">Экспорт JSON</button>
+          <button id="account-settings">Настройки</button><button id="account-logout">Выйти</button>
+          <button class="danger" id="account-delete">Удалить аккаунт</button></div>`
+          : '<button id="account-guest">Продолжить как гость</button>'}
+        <p id="account-status" role="status"></p></section>`;
+    const perform = async (button, action)=>{
+        button.disabled=true;
+        try { await action(); } catch(error) { toast(error.message); }
+        finally {button.disabled=false;}
+    };
+    app.querySelectorAll('[data-provider]').forEach(button=>button.onclick=()=>perform(button,
+        ()=>Account.login(button.dataset.provider,Boolean(session),$('#account-transfer')?.checked)));
+    $('#account-guest')?.addEventListener('click',()=>page('home'));
+    $('#account-profile')?.addEventListener('submit',event=>{
+        event.preventDefault();
+        const data=new FormData(event.currentTarget);
+        const nickname=data.get('nickname').trim();
+        const avatar=data.get('avatar').trim();
+        if(!nickname||avatar&&!safeUrl(avatar).startsWith('https:')) return toast('Проверь никнейм и HTTPS-ссылку на аватар.');
+        if(put('profile',{nickname,avatar})) {accountBadge();toast('Профиль сохранён');}
+    });
+    $('#account-settings')?.addEventListener('click',()=>page('settings'));
+    $('#account-import')?.addEventListener('click',()=>{
+        if(confirm('Перенести данные из гостевого режима этого браузера и права на созданные здесь коллективные турниры в аккаунт?')) Account.importGuest();
+    });
+    $('#account-export')?.addEventListener('click',()=>downloadFile(new Blob([JSON.stringify({
+        ...backup(),account:Account.exportData(),
+    },null,2)],{type:'application/json'}),'TrackBattle-account.json'));
+    $('#account-logout')?.addEventListener('click',event=>perform(event.currentTarget,Account.logout));
+    $('#account-delete')?.addEventListener('click',event=>{
+        if (prompt('Удаление аккаунта, его синхронизированных данных и созданных коллективных турниров необратимо. Введи УДАЛИТЬ для подтверждения.')==='УДАЛИТЬ') perform(event.currentTarget,Account.remove);
+    });
+}
+
+function accountDataUpdated() {
+    token=get('tb-token',token);
+    accountBadge();
+    if (viewPage==='battle' || viewPage==='preview' || viewPage==='history') return;
+    if (document.activeElement?.matches('input,textarea,select')) return;
+    if (viewPage==='settings' || inBuilder()) {
+        readBuilder();
+        uiSettings={...defaultUiSettings,...get('tb-ui-settings',{})};
+        if(!matchPlayers[uiSettings.provider]) uiSettings.provider='youtube';
+        applyUiSettings();
+    }
+    render();
+}
+
+Account.start({
+    notify:toast,
+    updated:accountDataUpdated,
+    activate:()=>{
+        token=get('tb-token',token);
+        readBuilder();
+        if(!Account.state()) migrateArtistLibrary();
+        uiSettings={...defaultUiSettings,...get('tb-ui-settings',{})};
+        if(!matchPlayers[uiSettings.provider]) uiSettings.provider='youtube';
+        applyUiSettings();
+        accountBadge();
+        restoreRoute();
+    },
+});
