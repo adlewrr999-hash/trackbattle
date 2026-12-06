@@ -160,7 +160,7 @@ def recording(record, artist_id):
         title = item.get("title", "")
         types_list = [group.get("primary-type") or "", *(group.get("secondary-types") or [])]
         editions.append({"id":item.get("id",""), "title":title, "date":item.get("date",""),
-                         "type":" / ".join(filter(None,types_list)), "source":"MusicBrainz",
+                         "type":" / ".join(filter(None,types_list)), "source":"MusicBrainz","status":item.get("status",""),
                          "guest":bool(credits and item.get("artist-credit") and artist_id in artist_ids[1:] and artist_id not in
                                       [c.get("artist",{}).get("id") for c in item["artist-credit"]]),
                          "reissue":bool(re.search(r"\b(deluxe|reissue|remaster(?:ed)?|anniversary edition)\b",title,re.I))})
@@ -168,7 +168,9 @@ def recording(record, artist_id):
         "id": record["id"],
         "title": record["title"],
         "artist": artist or "Неизвестный исполнитель",
-        "artistIds": artist_ids or [artist_id],
+        "artistIds": artist_ids or [artist_id], "creditsKnown":bool(artist_ids),
+        "creditNames":{c["artist"]["id"]:c["artist"]["name"] for c in credits if c.get("artist",{}).get("id") and c["artist"].get("name")},
+        "artistName":next((c.get("artist",{}).get("name","") for c in credits if c.get("artist",{}).get("id")==artist_id),artist),
         "sourceArtists": [artist_id], "editions":editions, "catalogProvider":"musicbrainz",
         "isGuest": any(e["guest"] for e in editions), "isCollaboration":len(set(artist_ids))>1,
         "date": record.get("first-release-date") or release.get("date") or "",

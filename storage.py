@@ -15,6 +15,10 @@ class PostgresConnection:
     def __init__(self, connection):
         self.connection = connection
 
+    def executemany(self, query, rows):
+        with self.connection.cursor() as cursor:
+            cursor.executemany(query.replace('?', '%s'),rows)
+
     def execute(self, query, values=()):
         return self.connection.execute(query.replace('?', '%s'), values)
 
@@ -46,3 +50,5 @@ def initialize():
     with connect() as connection:
         connection.execute('CREATE TABLE IF NOT EXISTS battles(id TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL, public INTEGER NOT NULL)')
         connection.execute('CREATE TABLE IF NOT EXISTS votes(battle TEXT, match TEXT, voter TEXT, score INTEGER, PRIMARY KEY(battle,match,voter))')
+        sql=(ROOT/'migrations/003_music_catalog.sql').read_text(encoding='utf-8')
+        connection.executescript(sql.replace('SET search_path TO trackbattle_private;', ''))

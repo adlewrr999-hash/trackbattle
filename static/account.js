@@ -2,8 +2,8 @@
 
 const Account = (() => {
     const keys = new Set(['tb-saved','tb-community-history','tb-community','tb-history-removed',
-        'tb-artist-matches','tb-music-references','tb-artist-library','tb-presets','tb-ui-settings','tb-builder','tb-token','profile']);
-    const listKeys = new Set(['tb-saved','tb-community-history','tb-community','tb-history-removed','tb-artist-matches','tb-music-references','tb-artist-library','tb-presets']);
+        'tb-track-collections','tb-artist-matches','tb-music-references','tb-artist-library','tb-presets','tb-ui-settings','tb-builder','tb-token','profile']);
+    const listKeys = new Set(['tb-saved','tb-community-history','tb-community','tb-history-removed','tb-track-collections','tb-artist-matches','tb-music-references','tb-artist-library','tb-presets']);
     const providerNames = {google:'Google',spotify:'Spotify','custom:yandex':'Яндекс ID'};
     let config, session, timer, inFlight, changed = false;
     let base = {}, activate, notify, updated;

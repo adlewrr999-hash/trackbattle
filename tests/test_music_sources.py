@@ -45,7 +45,11 @@ def test_private_oauth_credentials_do_not_activate_catalog(monkeypatch, service)
     assert error.value.status_code == 503
 
 
-def test_identity_evidence_excludes_ended_links_and_scopes_titles_to_primary_artist():
+def test_identity_evidence_excludes_ended_links_and_scopes_titles_to_primary_artist(monkeypatch,tmp_path):
+    import storage
+    monkeypatch.setattr(storage,'DATABASE_URL','')
+    monkeypatch.setattr(storage,'DB',tmp_path/'catalog.sqlite')
+    storage.initialize()
     from uuid import UUID
     with patch.object(music_sources,'mb',return_value={'relations':[
         {'url':{'resource':'https://genius.com/artists/Gonefludd'}},
@@ -53,6 +57,7 @@ def test_identity_evidence_excludes_ended_links_and_scopes_titles_to_primary_art
     ],'aliases':[{'name':'alias'}]}) as request:
         assert music_sources.artist_evidence(UUID(ARTIST)) == {
             'officialLinks':['https://genius.com/artists/Gonefludd'],'aliases':['alias']}
+        assert music_sources.artist_evidence(UUID(ARTIST))['aliases']==['alias']
         request.assert_called_once_with('artist/'+ARTIST,{'inc':'url-rels aliases'})
     def row(title, *ids):
         return {'title':title,'artist-credit':[{'artist':{'id':i}} for i in ids]}

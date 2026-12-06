@@ -91,11 +91,13 @@ def test_postgres_account_isolation_conflicts_and_delete():
             assert client.put('/api/account',json=body,headers=headers).status_code==409
             shelf=[{'id':'spotify:track:fixture','name':'Saved'}]
             matches=[{'id':'pair','state':'apart'}]
-            newer={**body,'revision':first['revision']+1,'data':{'tb-music-references':shelf,'tb-artist-matches':matches}}
+            collections=[{'id':'artist|all','selected':['track'],'sets':{'favorites':{'name':'Favorites','ids':['track']}}}]
+            newer={**body,'revision':first['revision']+1,'data':{'tb-music-references':shelf,'tb-artist-matches':matches,'tb-track-collections':collections}}
             assert client.put('/api/account',json=newer,headers=headers).status_code==200
             older={**body,'revision':newer['revision']+1}
             preserved=client.put('/api/account',json=older,headers=headers).json()['data']
             assert preserved['tb-music-references']==shelf and preserved['tb-artist-matches']==matches
+            assert preserved['tb-track-collections']==collections
             admit(client,OTHER)
             assert set(client.get('/api/account').json()['data'])=={'tb-token'}
             assert client.put('/api/account',json=body,headers=headers).status_code==403

@@ -527,7 +527,7 @@ STATIC_DIR = ROOT / 'static'
 @app.api_route('/index.html', methods=['GET', 'HEAD'], include_in_schema=False)
 def frontend():
     html = (STATIC_DIR / 'index.html').read_text(encoding='utf-8')
-    for asset in ('artist-identity.js','artist-registry.js','collection.js', 'style.css', 'engine.js', 'app.js', 'account.js'):
+    for asset in ('artist-identity.js','artist-registry.js','discography.js','collection.js', 'style.css', 'engine.js', 'app.js', 'account.js'):
         digest = hashlib.sha256((STATIC_DIR / asset).read_bytes()).hexdigest()[:16]
         html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
     return HTMLResponse(html, headers={

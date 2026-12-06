@@ -24,7 +24,7 @@ router = APIRouter()
 providers = ('google', 'spotify', 'custom:yandex')
 keys = frozenset({
     'tb-saved', 'tb-community-history', 'tb-community', 'tb-history-removed',
-    'tb-artist-matches','tb-music-references','tb-artist-library', 'tb-presets', 'tb-ui-settings', 'tb-builder', 'tb-token', 'profile',
+    'tb-track-collections','tb-artist-matches','tb-music-references','tb-artist-library', 'tb-presets', 'tb-ui-settings', 'tb-builder', 'tb-token', 'profile',
 })
 max_bytes = 12 * 1024 * 1024
 access_cookie = '__Host-tb_access'
@@ -402,7 +402,7 @@ def account_response(profile, row):
     meta = profile.get('user_metadata') or {}
     identities=identity_profiles(profile)
     photo=https_image(meta.get('avatar_url')) or https_image(meta.get('picture'))
-    return {'id':profile['id'],'nickname':meta.get('full_name') or meta.get('name') or '',
+    return {'id':profile['id'],'catalogModerator':profile['id'] in os.getenv('CATALOG_MODERATOR_IDS','').split(','),'nickname':meta.get('full_name') or meta.get('name') or '',
             'avatar':photo or next((i['photo'] for i in identities if i['photo']), ''),
             'identities':[i['provider'] for i in identities], 'identityProfiles':identities,
             'revision':row['revision'] if row else 0,'data':row['data'] if row else {}}
@@ -476,7 +476,7 @@ async def write_account(request: Request):
     capability=data.get('tb-token')
     if capability is not None and (not isinstance(capability,str) or not 24<=len(capability)<=128):
         raise HTTPException(422,'Некорректный ключ турниров.')
-    for name in ('tb-saved','tb-community-history','tb-community','tb-history-removed','tb-artist-matches','tb-music-references','tb-artist-library','tb-presets'):
+    for name in ('tb-saved','tb-community-history','tb-community','tb-history-removed','tb-track-collections','tb-artist-matches','tb-music-references','tb-artist-library','tb-presets'):
         if name in data and not isinstance(data[name], list):
             raise HTTPException(422,'Некорректный список сохранений.')
     for name in ('profile','tb-builder','tb-ui-settings'):
@@ -504,6 +504,7 @@ def update_account(profile, expected, revision, payload):
         row=connection.execute('''UPDATE accounts SET data=
             (CASE WHEN data->'tb-music-references' IS NOT NULL THEN jsonb_build_object('tb-music-references',data->'tb-music-references') ELSE '{}'::jsonb END)
             || (CASE WHEN data->'tb-artist-matches' IS NOT NULL THEN jsonb_build_object('tb-artist-matches',data->'tb-artist-matches') ELSE '{}'::jsonb END)
+            || (CASE WHEN data->'tb-track-collections' IS NOT NULL THEN jsonb_build_object('tb-track-collections',data->'tb-track-collections') ELSE '{}'::jsonb END)
             || CAST(? AS jsonb) ||
             CASE WHEN data->'tb-token' IS NOT NULL THEN jsonb_build_object('tb-token',data->'tb-token') ELSE '{}'::jsonb END,
             revision=revision+1
@@ -529,6 +530,7 @@ def delete_account(request: Request):
             key=hashlib.sha256(capability.encode()).hexdigest()
             connection.execute('DELETE FROM votes WHERE voter=?',(key,))
             connection.execute('DELETE FROM battles WHERE owner=?',(key,))
+        connection.execute("UPDATE music_corrections SET author='' WHERE author=?",(profile['id'],))
         connection.execute('DELETE FROM auth.users WHERE id=?',(profile['id'],))
     response=private(JSONResponse({'ok':True}))
     for name in (access_cookie,refresh_cookie,flow_cookie,grant_cookie):
