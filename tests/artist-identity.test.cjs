@@ -9,6 +9,10 @@ for(const [name,alias,slug] of examples){
     const b={id:'genius-42',name:alias,source:'Genius',geniusUrl:link,photo:'https://images.genius.com/fixture.jpg'};
     const verified=A.resolve([a,b],[],true);
     assert.equal(verified.result.length,1);
+    const prior=A.entity([b],b.id);
+    const reverse=A.resolve([prior,a],verified.found);
+    assert.equal(reverse.result[0].entityId,verified.result[0].entityId);
+    assert.equal(reverse.index.get(prior.entityId).entityId,verified.result[0].entityId);
     assert.equal(verified.result[0].fields.photo,b.id);
     assert.equal(verified.result[0].bySource.genius,b.id);
     // Identical and normalized names and even a matching country do not establish identity.

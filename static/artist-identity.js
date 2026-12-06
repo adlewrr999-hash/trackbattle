@@ -11,8 +11,7 @@ const ArtistIdentity = (() => {
     const similar = (a,b) => overlap(names(a),names(b));
     const pair = (a,b) => JSON.stringify([a,b].sort());
     function parts(a) {
-        if(a.memberProfiles?.length) return a.memberProfiles.map(p=>
-            a.entityId==='tb-artist:'+p.id && !p.entityId ? {...p,entityId:a.entityId} : p);
+        if(a.memberProfiles?.length) return a.memberProfiles;
         if(a.catalog?.id && a.catalog.id!==a.id)return [a,{...a.catalog,source:a.catalog.source||'MusicBrainz'}];
         return [a];
     }
@@ -69,7 +68,8 @@ const ArtistIdentity = (() => {
         const allIds=[...new Set(profiles.flatMap(p=>[p.id,p.catalog?.id,...(p.verifiedIds||[])].filter(Boolean)))];
         const bySource={};
         for(const id of allIds)if(source(id))bySource[source(id)]=id;
-        const anchor=ranked.find(p=>p.entityId && allIds.includes(p.entityId.replace(/^tb-artist:/,'')))?.entityId || 'tb-artist:'+(bySource.musicbrainz||[...allIds].sort()[0]);
+        // Choose identically on every device. Former single-profile IDs remain aliases.
+        const anchor='tb-artist:'+(bySource.musicbrainz||[...allIds].sort()[0]);
         for(const key of ['aliases','genres','officialLinks'])fields[key]=profiles.filter(p=>p[key]?.length).map(p=>p.id);
         fields.aliases=profiles.map(p=>p.id);
         return {...result,entityAliases:allIds.map(id=>'tb-artist:'+id),genres:[...new Set(profiles.flatMap(p=>p.genres||[]))],entityId:anchor,memberProfiles:profiles,fields,bySource,verifiedIds:allIds,
