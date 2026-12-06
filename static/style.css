@@ -1125,3 +1125,25 @@ summary { cursor:pointer; padding:8px 0; }
     .workspace-content:has(.arena) .account-toolbar { height:44px; }
 }
 .provider-logo { width:18px; height:18px; filter:invert(1); }
+.music-collection { width:min(760px,94vw); max-height:90dvh; overflow:auto; }
+.music-collection header h2 { flex:1; }
+.collection-controls { display:grid; grid-template-columns:2fr 1fr; gap:8px; margin-block:12px; }
+.collection-list { max-height:43dvh; overflow:auto; margin:12px 0; }
+.collection-list small,.saved-artist small { display:block; }
+.collection-list .track-row { cursor:pointer; }
+.music-collection footer { margin-top:12px; }
+.credit-portrait { display:inline-flex; vertical-align:middle; margin-right:6px; }
+.credit-portrait .avatar { width:26px; height:26px; font-size:10px; }
+@media(max-width:550px){.collection-controls { grid-template-columns:1fr; }.music-collection {padding:14px;}}
+#account-access { display:inline-flex; align-items:center; gap:7px; }
+#account-access .account-avatar { display:block; flex:0 0 26px; }
+.identity-row { gap:10px; flex-wrap:wrap; }
+.identity-row small { display:block; overflow-wrap:anywhere; }
+.artist-portrait { position:relative; overflow:hidden; }
+.artist-portrait img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; }
+
+@media (min-width:851px) {
+    .arena .track-caption p { display:flex; align-items:center; gap:5px; }
+    .arena .track-caption .artist-portrait { width:20px; height:20px; }
+    .arena .track-card .links { padding-block:5px; }
+}

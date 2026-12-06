@@ -23,7 +23,9 @@ const secondCatalogId = '12345678-1234-1234-1234-123456789013';
         await page.route('**/api/**', route => {
             requests++;
             const path = new URL(route.request().url()).pathname;
-            const artists = path === '/api/artists' ? [
+            if(path === '/api/catalog/sources') return route.fulfill({json:{musicbrainz:{available:true,name:'MusicBrainz'}}});
+            if(path.endsWith('/collection')) return route.fulfill({json:{tracks:[],next:null}});
+            const artists = path === '/api/catalog/musicbrainz/artists' ? [
                 {id:catalogId,name:'Same Name',source:'MusicBrainz',detail:'First result'},
                 {id:secondCatalogId,name:'Second Artist',source:'MusicBrainz'},
             ] : [];
@@ -34,8 +36,10 @@ const secondCatalogId = '12345678-1234-1234-1234-123456789013';
         await page.locator('#search').fill('Same Name');
         await page.locator('#search-form button').click();
         await page.locator('[data-add]').first().click();
+        await page.locator('[data-close]').click();
         assert.equal(await page.evaluate(()=>get(libraryKey,[]).length),2,'same names must stay distinct');
         await page.locator('[data-add]').last().click();
+        await page.locator('[data-close]').click();
         await page.locator('[data-delartist]').first().click();
         await page.reload();
         await page.locator('#artist-history summary').click();

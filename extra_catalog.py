@@ -14,8 +14,9 @@ PROVIDERS = {'apple': 'Apple Music', 'spotify': 'Spotify', 'youtube': 'YouTube',
 
 
 def configured(provider):
-    keys = {'spotify': ('SPOTIFY_CLIENT_ID', 'SPOTIFY_CLIENT_SECRET'),
-            'youtube': ('YOUTUBE_API_KEY',), 'vk': ('VK_MUSIC_TOKEN',),
+    if provider == "spotify":
+        return False  # Catalog use in tournaments requires separate written approval.
+    keys = {'youtube': ('YOUTUBE_API_KEY',), 'vk': ('VK_MUSIC_TOKEN',),
             'soundcloud': ('SOUNDCLOUD_CLIENT_ID', 'SOUNDCLOUD_CLIENT_SECRET')}
     return all(os.getenv(key) for key in keys.get(provider, ()))
 

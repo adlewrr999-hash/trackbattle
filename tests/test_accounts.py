@@ -89,6 +89,11 @@ def test_postgres_account_isolation_conflicts_and_delete():
             body={'account':UID,'revision':first['revision'],'data':{'profile':{'nickname':'Alice'}}}
             assert client.put('/api/account',json=body,headers=headers).status_code==200
             assert client.put('/api/account',json=body,headers=headers).status_code==409
+            shelf=[{'id':'spotify:track:fixture','name':'Saved'}]
+            newer={**body,'revision':first['revision']+1,'data':{'tb-music-references':shelf}}
+            assert client.put('/api/account',json=newer,headers=headers).status_code==200
+            older={**body,'revision':newer['revision']+1}
+            assert client.put('/api/account',json=older,headers=headers).json()['data']['tb-music-references']==shelf
             admit(client,OTHER)
             assert set(client.get('/api/account').json()['data'])=={'tb-token'}
             assert client.put('/api/account',json=body,headers=headers).status_code==403
@@ -197,3 +202,28 @@ def test_yandex_start_checks_provider_configuration(monkeypatch):
             query.execute.return_value.fetchone.return_value={**row,**override}
             response=client.post('/api/account/oauth/custom:yandex',headers=HEADERS)
             assert response.status_code==(503 if override else 200)
+
+
+def test_unlink_requires_fresh_login_through_a_remaining_public_identity(monkeypatch):
+    from contextlib import nullcontext
+    import time
+    client=TestClient(app,base_url=ORIGIN)
+    admit(client)
+    google={'identity_id':UID,'provider':'google','identity_data':{'picture':'https://example.org/photo'}}
+    spotify={'identity_id':OTHER,'provider':'spotify','identity_data':{'sub':'listener','email':'listener@example.invalid'}}
+    identities=[google,spotify]
+    profile={'id':UID,'identities':identities}
+    assert accounts.account_response(profile,None)['avatar']==google['identity_data']['picture']
+    assert accounts.identity_profiles(profile)[1]['profileUrl']=='https://open.spotify.com/user/listener'
+    headers={**HEADERS,'X-Expected-Account':UID,'X-Confirm-Unlink':'unlink'}
+    origin='/api/account/identities/'
+    with patch.object(accounts,'connect',lambda:nullcontext(Mock())), patch.object(accounts,'user',return_value=profile), patch.object(accounts,'auth_request') as auth:
+        assert client.delete(origin+UID,headers=headers).status_code==409
+        assert client.delete(origin+OTHER,headers={**headers,'X-Expected-Account':OTHER}).status_code==403
+        assert client.delete(origin+OTHER,headers=headers).status_code==409
+        auth.assert_not_called()
+        claims={'sub':UID,'session_id':SID,'amr':[{'method':'oauth','timestamp':int(time.time())}]}
+        token='fixture.'+base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip('=')+'.fixture'
+        client.cookies.set(accounts.access_cookie,token)
+        assert client.delete(origin+OTHER,headers=headers).status_code==200
+        auth.assert_called_once_with('DELETE','/user/identities/'+OTHER,token=token)

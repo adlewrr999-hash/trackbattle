@@ -52,14 +52,9 @@ def test_import_direct_artist_url():
     )
 
 
-def test_public_catalog_preserves_yandex_track_link():
+def test_legacy_catalog_routes_respect_partner_gate():
     import server
-    from yandex_music import PublicPage
-
-    page = PublicPage()
-    page.feed('<meta property="og:title" content="Artist A"><a href="/album/8/track/12">Track A</a>')
-    with patch.object(server, 'public_page', return_value=page):
-        data = server.yandex_tracks('13359281', offset=0)
-    assert data['total'] == 1
-    assert data['tracks'][0]['url'] == 'https://music.yandex.ru/album/8/track/12'
-    assert data['tracks'][0]['artistIds'] == ['yandex-13359281']
+    for lookup in (lambda: server.yandex_search('Artist'), lambda: server.yandex_tracks('13359281', offset=0)):
+        with pytest.raises(HTTPException) as error:
+            lookup()
+        assert error.value.status_code == 503

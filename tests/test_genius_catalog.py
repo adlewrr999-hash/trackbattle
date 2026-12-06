@@ -43,3 +43,21 @@ def test_genius_artwork_and_media_links():
         assert track["coverUrl"] == "https://images.genius.com/cover.jpg"
         assert track["isCollaboration"] is True
         assert song_links(5) == ["https://youtu.be/abcdefghijk"]
+
+
+def test_genius_retry_after_is_shared_across_search_and_collection(monkeypatch):
+    from types import SimpleNamespace
+    import genius_catalog
+    import pytest
+    from fastapi import HTTPException
+    monkeypatch.setenv('GENIUS_ACCESS_TOKEN','test-token')
+    monkeypatch.setattr(genius_catalog,'_next_request',0)
+    monkeypatch.setattr(genius_catalog,'monotonic',lambda:100)
+    limited=SimpleNamespace(status_code=429,headers={'Retry-After':'12'})
+    with patch.object(genius_catalog.requests,'get',return_value=limited) as request:
+        for path in ['/search','/artists/42/songs']:
+            with pytest.raises(HTTPException) as error:
+                genius_catalog.genius(path,q='cooldown-test')
+            assert error.value.status_code==429
+            assert error.value.headers['Retry-After']=='12'
+        assert request.call_count==1

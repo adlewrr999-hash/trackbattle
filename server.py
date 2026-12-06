@@ -3,8 +3,8 @@ from pathlib import Path
 import os, time, uuid, json, secrets, hashlib, random, re
 from catalog import mb, recording
 from genius_catalog import artist_tracks, search_artists, song_links
-from yandex_music import artist_page_name, collection_artists, public_page
-from urllib.parse import urlencode, urljoin, urlsplit
+from yandex_music import collection_artists
+from urllib.parse import urljoin, urlsplit
 import requests
 import networkx as nx
 import extra_catalog
@@ -17,7 +17,9 @@ ROOT=Path(__file__).parent
 from storage import DATABASE_URL, connect, initialize
 from accounts import router as accounts_router
 app=FastAPI(title='TrackBattle',version='0.1.0')
+from music_sources import router as catalog_router
 app.include_router(accounts_router)
+app.include_router(catalog_router)
 @app.get('/api/health')
 def health():return {'ok':True,'provider':'MusicBrainz'}
 class CollectionLink(BaseModel):
@@ -66,25 +68,7 @@ def recording_links(recording_id: uuid.UUID):
 def yandex_tracks(
     artist_id: str, offset: int = Query(0, ge=0), name: str = Query('', max_length=150)
 ):
-    if not artist_id.isascii() or not artist_id.isdigit() or len(artist_id) > 20:
-        raise HTTPException(422, 'Некорректный идентификатор артиста.')
-    page = public_page(f'https://music.yandex.ru/artist/{artist_id}')
-    if not page.tracks:
-        raise HTTPException(422, 'Яндекс Музыка не показала треки в открытой странице. Треки можно добавить вручную по ссылке.')
-    try:
-        name = artist_page_name(page, artist_id)
-    except HTTPException:
-        if not name.strip():
-            raise
-        name = name.strip()
-    key = 'yandex-' + artist_id
-    items = list(page.tracks.items())
-    return {'total': len(items), 'tracks': [
-        {'id': 'yandex-track-' + track_id, 'title': title, 'artist': name,
-         'artistIds': [key], 'sourceArtists': [key], 'category': 'other', 'date': '',
-         'source': 'Яндекс Музыка', 'url': f'https://music.yandex.ru/album/{album}/track/{track_id}'}
-        for track_id, (album, title) in items[offset:offset + 100]
-    ]}
+    raise HTTPException(503, 'Каталог Яндекс Музыки ожидает партнёрского доступа.')
 
 
 @app.get('/api/genius/songs/{song_id}/links')
@@ -153,10 +137,7 @@ def genius_tracks(artist_id: int, page: int = Query(1, ge=1, le=10000)):
 
 @app.get('/api/yandex/search')
 def yandex_search(q: str = Query(min_length=1, max_length=150)):
-    page = public_page('https://music.yandex.ru/search?' + urlencode({'text': q, 'type': 'artists'}))
-    results = [{'id': 'yandex-' + artist_id, 'name': name, 'source': 'Яндекс Музыка'}
-               for artist_id, name in list(page.artists.items())[:25]]
-    return {'total': len(results), 'artists': results}
+    raise HTTPException(503, 'Каталог Яндекс Музыки ожидает партнёрского доступа.')
 
 
 @app.get('/api/artists')
@@ -293,8 +274,12 @@ class Track(BaseModel):
     replacementArtistId: str = Field('', max_length=150)
     entrantId: str = Field('', max_length=150)
     entrantName: str = Field('', max_length=500)
+    artistPhoto: str = Field('', max_length=2000)
+    isrcs: list[str] = Field(default_factory=list,max_length=100)
+    catalogProvider: str = Field('',max_length=60)
 
 class BattleIn(BaseModel):
+    catalogMode: Literal['extended','spotify','yandex','legacy'] = 'legacy'
     name:str=Field(min_length=1,max_length=120);tracks:list[Track]=Field(min_length=2,max_length=1024);slots:int;adaptive:bool=True;public:bool=False;minimum:int=Field(1,ge=1,le=100000)
     reserves: list[Track] = Field(default_factory=list, max_length=9216)
     rotation: Literal['oldest', 'random'] | None = None
@@ -406,7 +391,7 @@ def view(c,r,s,token):
 def new_battle(body:BattleIn,x_token:Optional[str]=Header(None)):
     owner=auth(x_token);ts=[t.model_dump() for t in body.tracks]
     if body.slots not in (4,8,16,32,64,128,256,512,1024) or len(ts)>body.slots or len({t['id'] for t in ts})!=len(ts):raise HTTPException(400,'Некорректная сетка')
-    bid=secrets.token_urlsafe(16);seed=secrets.randbits(32);s={'id':bid,'name':body.name,'tracks':ts,'slots':body.slots,'adaptive':body.adaptive,'seed':seed,'rounds':[round_for(ts,body.slots,body.adaptive,seed,0)],'champion':None,'minimum':body.minimum,'public':body.public,'community':True}
+    bid=secrets.token_urlsafe(16);seed=secrets.randbits(32);s={'catalogMode':body.catalogMode,'id':bid,'name':body.name,'tracks':ts,'slots':body.slots,'adaptive':body.adaptive,'seed':seed,'rounds':[round_for(ts,body.slots,body.adaptive,seed,0)],'champion':None,'minimum':body.minimum,'public':body.public,'community':True}
     used = {track['id'] for track in ts}
     reserves = {}
     for track in body.reserves:
@@ -429,7 +414,7 @@ def new_battle(body:BattleIn,x_token:Optional[str]=Header(None)):
 def public_battles():
     order = 'created_at' if DATABASE_URL else 'rowid'
     with connect() as c:rows=c.execute(f'SELECT state FROM battles WHERE public=1 ORDER BY {order} DESC LIMIT 100').fetchall()
-    return [{'id':s['id'],'name':s['name'],'count':len(s['tracks']),'finished':bool(s['champion'])} for s in map(lambda r:json.loads(r['state']),rows)]
+    return [{'id':s['id'],'name':s['name'],'count':len(s['tracks']),'artists':[{'artist':t['artist'],'artistPhoto':t.get('artistPhoto','')} for t in s['tracks'][:4]],'finished':bool(s['champion'])} for s in map(lambda r:json.loads(r['state']),rows)]
 @app.get('/api/community/{bid}')
 def get_battle(bid:str,x_token:Optional[str]=Header(None)):
     with connect() as c:r,s=load(c,bid);return view(c,r,s,x_token)
@@ -537,7 +522,7 @@ STATIC_DIR = ROOT / 'static'
 @app.api_route('/index.html', methods=['GET', 'HEAD'], include_in_schema=False)
 def frontend():
     html = (STATIC_DIR / 'index.html').read_text(encoding='utf-8')
-    for asset in ('style.css', 'engine.js', 'app.js', 'account.js'):
+    for asset in ('collection.js', 'style.css', 'engine.js', 'app.js', 'account.js'):
         digest = hashlib.sha256((STATIC_DIR / asset).read_bytes()).hexdigest()[:16]
         html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
     return HTMLResponse(html, headers={

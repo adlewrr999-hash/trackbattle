@@ -24,7 +24,7 @@ router = APIRouter()
 providers = ('google', 'spotify', 'custom:yandex')
 keys = frozenset({
     'tb-saved', 'tb-community-history', 'tb-community', 'tb-history-removed',
-    'tb-artist-library', 'tb-presets', 'tb-ui-settings', 'tb-builder', 'tb-token', 'profile',
+    'tb-music-references','tb-artist-library', 'tb-presets', 'tb-ui-settings', 'tb-builder', 'tb-token', 'profile',
 })
 max_bytes = 12 * 1024 * 1024
 access_cookie = '__Host-tb_access'
@@ -376,12 +376,65 @@ def logout(request: Request):
     return response
 
 
+def https_image(value):
+    return value if isinstance(value,str) and value.startswith('https://') else ''
+
+
+def identity_profiles(profile):
+    identities=[]
+    for item in profile.get('identities') or []:
+        provider=item.get('provider')
+        if provider not in providers:
+            continue
+        data=item.get('identity_data') or {}
+        profile_url=''
+        subject=data.get('sub') or data.get('provider_id')
+        if provider=='spotify' and isinstance(subject,str) and re.fullmatch(r'[A-Za-z0-9._-]{1,128}',subject):
+            profile_url='https://open.spotify.com/user/'+subject
+        identities.append({'id':item.get('identity_id'), 'provider':provider,
+                           'name':data.get('full_name') or data.get('name') or data.get('preferred_username') or '',
+                           'photo':https_image(data.get('picture')) or https_image(data.get('avatar_url')),
+                           'email':data.get('email') or '', 'profileUrl':profile_url})
+    return identities
+
+
 def account_response(profile, row):
     meta = profile.get('user_metadata') or {}
+    identities=identity_profiles(profile)
+    photo=https_image(meta.get('avatar_url')) or https_image(meta.get('picture'))
     return {'id':profile['id'],'nickname':meta.get('full_name') or meta.get('name') or '',
-            'avatar':meta.get('avatar_url') or meta.get('picture') or '',
-            'identities':[item.get('provider') for item in profile.get('identities',[]) if item.get('provider')],
+            'avatar':photo or next((i['photo'] for i in identities if i['photo']), ''),
+            'identities':[i['provider'] for i in identities], 'identityProfiles':identities,
             'revision':row['revision'] if row else 0,'data':row['data'] if row else {}}
+
+
+@router.delete('/api/account/identities/{identity_id}')
+def unlink(request: Request, identity_id: UUID):
+    require_origin(request)
+    grant=admission(request)
+    if request.headers.get('x-expected-account')!=grant['user'] or request.headers.get('x-confirm-unlink')!='unlink':
+        raise HTTPException(403,'Подтверди отвязку в своём кабинете.')
+    with connect() as db:
+        # Serialize removals from different devices without locking rows managed by GoTrue.
+        db.execute('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))',(grant['user'],))
+        profile=user(request)
+        identities=identity_profiles(profile)
+        target=next((i for i in identities if i['id']==str(identity_id)),None)
+        if not target:
+            raise HTTPException(404,'Способ входа уже отключён.')
+        remaining=[i for i in identities if i['id']!=str(identity_id) and i['provider'] in oauth_providers()]
+        if not remaining:
+            raise HTTPException(409,'Сначала привяжи другой публично доступный способ входа.')
+        if grant['provider'] not in {i['provider'] for i in remaining}:
+            raise HTTPException(409,'Сначала войди через публичный способ, который хочешь оставить.')
+        token=request.cookies[access_cookie]
+        segment=token.split('.')[1]
+        claims=json.loads(base64.urlsafe_b64decode(segment+'='*(-len(segment)%4)))
+        if not any(a.get('method')=='oauth' and isinstance(a.get('timestamp'),(int,float))
+                   and time.time()-600 <= a['timestamp']<=time.time()+30 for a in claims.get('amr',[])):
+            raise HTTPException(409,'Для отвязки войди заново через способ, который хочешь оставить.')
+        auth_request('DELETE','/user/identities/'+str(identity_id),token=token)
+    return private(JSONResponse({'ok':True}))
 
 
 @router.get('/api/account')
@@ -423,7 +476,7 @@ async def write_account(request: Request):
     capability=data.get('tb-token')
     if capability is not None and (not isinstance(capability,str) or not 24<=len(capability)<=128):
         raise HTTPException(422,'Некорректный ключ турниров.')
-    for name in ('tb-saved','tb-community-history','tb-community','tb-history-removed','tb-artist-library','tb-presets'):
+    for name in ('tb-saved','tb-community-history','tb-community','tb-history-removed','tb-music-references','tb-artist-library','tb-presets'):
         if name in data and not isinstance(data[name], list):
             raise HTTPException(422,'Некорректный список сохранений.')
     for name in ('profile','tb-builder','tb-ui-settings'):
@@ -448,7 +501,9 @@ def update_account(profile, expected, revision, payload):
     with connect() as connection:
         connection.execute("INSERT INTO accounts(user_id,data) VALUES(?,jsonb_build_object('tb-token',CAST(? AS text))) "
                            "ON CONFLICT DO NOTHING", (profile['id'],secrets.token_urlsafe(32)))
-        row=connection.execute('''UPDATE accounts SET data=CAST(? AS jsonb) ||
+        row=connection.execute('''UPDATE accounts SET data=
+            (CASE WHEN data->'tb-music-references' IS NOT NULL THEN jsonb_build_object('tb-music-references',data->'tb-music-references') ELSE '{}'::jsonb END)
+            || CAST(? AS jsonb) ||
             CASE WHEN data->'tb-token' IS NOT NULL THEN jsonb_build_object('tb-token',data->'tb-token') ELSE '{}'::jsonb END,
             revision=revision+1
             WHERE user_id=? AND revision=? RETURNING revision,data''',(payload,profile['id'],revision)).fetchone()
