@@ -73,6 +73,8 @@ def search_artists(query, page=None):
         for artist in [result["primary_artist"], *result.get("featured_artists", [])]:
             key = "genius-" + str(artist["id"])
             artists.setdefault(key, {"id": key, "name": artist["name"], "source": "Genius", "photo": artist.get("image_url") or "", "geniusUrl": artist.get("url") or ""})
+            if artist["id"] == result["primary_artist"]["id"] and result.get("title"):
+                artists[key].setdefault("titles", []).append(result["title"])
     ordered = sorted(artists.values(), key=lambda artist: artist["name"].casefold() != query.strip().casefold())
     return {"artists": ordered, "total": len(ordered), "configured": True, "more":bool(page and (data.get("next_page") if "next_page" in data else len(hits)>=10))}
 
@@ -84,6 +86,9 @@ def artist_tracks(artist_id, page):
     for song in data["songs"]:
         credits = [song["primary_artist"], *song.get("featured_artists", [])]
         date = song.get("release_date_components") or {}
+        released = str(date.get("year") or "")
+        if released and date.get("month") and date.get("day"):
+            released += f"-{date['month']:02d}-{date['day']:02d}"
         album=song.get("album") or {}
         title = song["title"]
         version = re.search(r"[（(\[][^)\]]*?\b(remix|live|demo|instrumental)\b", title, re.I)
@@ -91,7 +96,7 @@ def artist_tracks(artist_id, page):
             "id": f"genius-song-{song['id']}", "title": song["title"],
             "artist": song.get("artist_names") or ", ".join(artist["name"] for artist in credits),
             "artistIds": [f"genius-{artist['id']}" for artist in credits],
-            "sourceArtists": [key], "date": str(date.get("year") or ""),
+            "sourceArtists": [key], "date": released,
             "album":album.get("name") or "", "releaseIds":[f"genius-album-{album['id']}"] if album.get("id") else [],
             "editions":[{"id":f"genius-album-{album['id']}", "title":album.get("name") or "", "source":"Genius"}] if album.get("id") else [],
             "artistPhoto": next((a.get("image_url") or "" for a in credits if a["id"] == artist_id), ""),

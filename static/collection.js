@@ -1,18 +1,19 @@
 'use strict';
 
-const catalogLabels={extended:'Расширенный поиск · MusicBrainz и Genius',spotify:'Spotify',yandex:'Яндекс Музыка'};
+const catalogLabels={all:'Все источники',musicbrainz:'Только MusicBrainz',genius:'Только Genius',extended:'Расширенный поиск · MusicBrainz и Genius',spotify:'Spotify',yandex:'Яндекс Музыка'};
 let catalogServices={musicbrainz:{name:'MusicBrainz',available:true},genius:{available:false},spotify:{available:false},yandex:{available:false}};
 function catalogMode() {
-    return draft.catalogMode || uiSettings.catalogMode || 'extended';
+    const mode=draft.catalogMode || uiSettings.catalogMode || 'all';
+    return mode==='extended'?'all':mode;
 }
 function catalogOptions(selected) {
-    return Object.entries(catalogLabels).map(([key,label])=>{
-        const enabled=key==='extended' || catalogServices[key]?.available;
+    return Object.entries(catalogLabels).filter(([k])=>k!=='extended'||selected==='extended').map(([key,label])=>{
+        const enabled=['all','extended'].includes(key) || catalogServices[key]?.available;
         return `<option value="${key}" ${key===selected?'selected':''} ${enabled?'':'disabled'}>${esc(label)}${enabled?'':' · доступ не подключён'}</option>`;
     }).join('');
 }
 function catalogIds(mode) {
-    return (mode==='extended'?['musicbrainz','genius']:[mode]).filter(key=>catalogServices[key]?.available);
+    return (mode==='all'?Object.keys(catalogServices):mode==='extended'?['musicbrainz','genius']:[mode]).filter(key=>catalogServices[key]?.available);
 }
 function catalogArtistSource(id) {
     if (recordingId.test(id)) return 'musicbrainz';
@@ -27,7 +28,10 @@ function collectionCatalogs(artist) {
 }
 const editionKey=e=>e.source+'|'+(e.id||e.title);
 function mergeRecording(existing,incoming) {
-    for (const field of ['sourceArtists','artistIds','releaseIds','isrcs']) {
+    existing.recordingIds=[...new Set([existing.id,incoming.id,...(existing.recordingIds||[]),...(incoming.recordingIds||[])])];
+    existing.urls=[...new Set([existing.url,incoming.url,...(existing.urls||[]),...(incoming.urls||[])].filter(Boolean))];
+    existing.sources=[...new Set([existing.source,incoming.source,...(existing.sources||[]),...(incoming.sources||[])].filter(Boolean))];
+    for (const field of ['sourceArtists','artistIds','releaseIds','isrcs','creditKeys']) {
         existing[field]=[...new Set([...(existing[field]||[]),...(incoming[field]||[])])];
     }
     const editions=new Map([...(existing.editions||[]),...(incoming.editions||[])].map(e=>[editionKey(e),e]));
@@ -40,32 +44,54 @@ function mergeRecording(existing,incoming) {
     existing.isCollaboration ||= incoming.isCollaboration;
     return existing;
 }
+function recordingVersion(t) {
+    return [normalized(t.title),normalized(t.evidence),['live','remix','demo','alternate','instrumental','unreleased','snippet'].includes(t.category)?t.category:''];
+}
+function recordingCredits(t) {
+    const ids=t.creditKeys?.length?t.creditKeys:t.artistIds||[];
+    return [...new Set(ids.map(id=>artistLookup.get(id)?.entityId||id))].sort();
+}
 function recordingFingerprint(t) {
-    if (!t.length || !t.isrcs?.length || !t.artistIds?.length) return [];
-    // Different catalog IDs/versions survive ambiguous metadata. Exact ISRC, credits,
-    // duration, title and version evidence are required before collapsing another ID.
-    const version=[t.title,t.evidence||'', ['live','remix','demo','instrumental'].includes(t.category)?t.category:''].map(normalized);
-    return t.isrcs.filter(isrc=>typeof isrc==='string' && isrc.trim()).map(isrc=>JSON.stringify([isrc.toUpperCase(),version,t.length,[...t.artistIds].sort()]));
+    if (!t.length || !t.isrcs?.length || !recordingCredits(t).length) return [];
+    return t.isrcs.filter(isrc=>typeof isrc==='string' && isrc.trim()).map(isrc=>JSON.stringify([isrc.toUpperCase(),recordingVersion(t),t.length,recordingCredits(t)]));
 }
 function recordingIndex(initial=[]) {
-    const records=new Map(), aliases=new Map(), fingerprints=new Map();
+    const records=new Map(), aliases=new Map(), fingerprints=new Map(), byTitle=new Map();
+    function comparable(a,b) {
+        if(!a.catalogProvider||!b.catalogProvider||a.catalogProvider===b.catalogProvider ||
+            a.sources?.includes(b.source) || b.sources?.includes(a.source))return false;
+        if(a.isrcs?.length && b.isrcs?.length && !a.isrcs.some(x=>b.isrcs.includes(x)))return false;
+        if(a.length && b.length)return Math.abs(a.length-b.length)<=1500;
+        const albums=t=>[t.album,...(t.editions||[]).map(e=>e.title)].filter(Boolean).map(normalized);
+        return (a.date?.length>=10 && a.date===b.date) ||
+            Boolean(year(a) && year(a)===year(b) && albums(a).some(x=>albums(b).includes(x)));
+    }
     function add(track) {
-        const keys=recordingFingerprint(track);
-        const found=aliases.get(track.id)||keys.map(k=>fingerprints.get(k)).find(Boolean);
+        const keys=recordingFingerprint(track), ids=[track.id,...(track.recordingIds||[])];
+        const credits=recordingCredits(track);
+        const title=JSON.stringify([recordingVersion(track),credits]);
+        const candidates=byTitle.get(title)||[];
+        let found=ids.map(id=>aliases.get(id)).find(Boolean)||keys.map(k=>fingerprints.get(k)).find(Boolean);
+        if(!found && credits.length) {
+            const matches=candidates.filter(t=>comparable(t,track));
+            if(matches.length===1)found=matches[0];
+        }
         const record=found?mergeRecording(found,track):track;
         records.set(record.id,record);
-        aliases.set(track.id,record);
-        for (const key of keys) fingerprints.set(key,record);
+        for(const id of ids)aliases.set(id,record);
+        for(const k of keys)fingerprints.set(k,record);
+        if(!found){candidates.push(record);byTitle.set(title,candidates);}
         return record;
     }
-    for (const t of initial) {
-        records.set(t.id,t);aliases.set(t.id,t);
-        for(const k of recordingFingerprint(t))fingerprints.set(k,t);
-    }
+    for(const t of initial)add(t);
     return {records,add};
 }
 
 async function openCollection(artists,rare=false) {
+    if(!['all','extended'].includes(catalogMode())){
+        artists=artists.map(a=>strictProfile(a,catalogMode())).filter(Boolean);
+        if(!artists.length)return toast('У выбранных исполнителей нет профиля в этом каталоге.');
+    }
     if (!artists.length) return toast('Выбери исполнителя.');
     const target=draft, controller=new AbortController();
     const dialog=document.createElement('dialog');
@@ -172,8 +198,12 @@ async function openCollection(artists,rare=false) {
                     const result=await catalogPage(path,controller.signal);
                     if(controller.signal.aborted)return;
                     for(const t of result.tracks) {
-                        const portrait=t.artistPhoto || (artist.id===id && artist.source===catalogServices[source].name ? artist.photo : '');
-                        index.add({...t,artistPhoto:portrait||'',sourceArtists:[...new Set([...(t.sourceArtists||[]),artist.id])]});
+                        const origin=ArtistIdentity.parts(artist).find(p=>p.id===id);
+                        const combined=['all','extended'].includes(catalogMode());
+                        const portrait=(combined?artist.photo:origin?.photo)||t.artistPhoto;
+                        const ids=artistIdentities(artist);
+                        const creditIds=(t.artistIds||[]).map(id=>ids.has(id)?artist.id:artistLookup.get(id)?.id||id);
+                        index.add({...t,strictCatalog:!combined,creditKeys:creditIds,artistPhoto:portrait||'',sourceArtists:[...new Set([...(t.sourceArtists||[]),artist.id])]});
                     }
                     cursor=result.next??null;draw();
                 }

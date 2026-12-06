@@ -35,7 +35,7 @@ const assert = require('node:assert/strict');
             const results=page.locator('#results .result');
             await results.first().waitFor();
             assert.equal(await results.count(),2);
-            const selectArtist=()=>results.filter({hasText:'MusicBrainz'}).locator('button').click();
+            const selectArtist=()=>results.filter({hasText:'MusicBrainz'}).locator('[data-add]').click();
             await selectArtist();
             const modal=page.locator('dialog.music-collection');
             await modal.getByText('Загрузка завершена · Получено: 3').waitFor();
@@ -51,7 +51,7 @@ const assert = require('node:assert/strict');
             await page.reload();
             await page.locator('#search').waitFor();
             const saved=await page.evaluate(()=>({mode:draft.catalogMode,tracks:draft.tracks}));
-            assert.equal(saved.mode,'extended');
+            assert.equal(saved.mode,'all');
             assert.deepEqual(saved.tracks.map(t=>t.id),['one']);
             assert.equal(saved.tracks[0].editions.length,2);
             const checks=await page.evaluate(()=>{

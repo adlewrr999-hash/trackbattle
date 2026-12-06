@@ -276,10 +276,15 @@ class Track(BaseModel):
     entrantName: str = Field('', max_length=500)
     artistPhoto: str = Field('', max_length=2000)
     isrcs: list[str] = Field(default_factory=list,max_length=100)
+    providerArtistIds: list[str] = Field(default_factory=list,max_length=100)
+    artistEntityIds: list[str] = Field(default_factory=list,max_length=100)
+    artistServices: list[str] = Field(default_factory=list,max_length=12)
+    strictCatalog: bool = False
+    recordingIds: list[str] = Field(default_factory=list,max_length=100)
     catalogProvider: str = Field('',max_length=60)
 
 class BattleIn(BaseModel):
-    catalogMode: Literal['extended','spotify','yandex','legacy'] = 'legacy'
+    catalogMode: Literal['all','musicbrainz','genius','extended','spotify','yandex','legacy'] = 'legacy'
     name:str=Field(min_length=1,max_length=120);tracks:list[Track]=Field(min_length=2,max_length=1024);slots:int;adaptive:bool=True;public:bool=False;minimum:int=Field(1,ge=1,le=100000)
     reserves: list[Track] = Field(default_factory=list, max_length=9216)
     rotation: Literal['oldest', 'random'] | None = None
@@ -414,7 +419,7 @@ def new_battle(body:BattleIn,x_token:Optional[str]=Header(None)):
 def public_battles():
     order = 'created_at' if DATABASE_URL else 'rowid'
     with connect() as c:rows=c.execute(f'SELECT state FROM battles WHERE public=1 ORDER BY {order} DESC LIMIT 100').fetchall()
-    return [{'id':s['id'],'name':s['name'],'count':len(s['tracks']),'artists':[{'artist':t['artist'],'artistPhoto':t.get('artistPhoto','')} for t in s['tracks'][:4]],'finished':bool(s['champion'])} for s in map(lambda r:json.loads(r['state']),rows)]
+    return [{'id':s['id'],'name':s['name'],'count':len(s['tracks']),'artists':[{'artist':t['artist'],'artistPhoto':t.get('artistPhoto',''),'artistIds':t.get('artistIds',[])[:1],'artistServices':t.get('artistServices',[]),'strictCatalog':t.get('strictCatalog',False)} for t in s['tracks'][:4]],'finished':bool(s['champion'])} for s in map(lambda r:json.loads(r['state']),rows)]
 @app.get('/api/community/{bid}')
 def get_battle(bid:str,x_token:Optional[str]=Header(None)):
     with connect() as c:r,s=load(c,bid);return view(c,r,s,x_token)
@@ -522,7 +527,7 @@ STATIC_DIR = ROOT / 'static'
 @app.api_route('/index.html', methods=['GET', 'HEAD'], include_in_schema=False)
 def frontend():
     html = (STATIC_DIR / 'index.html').read_text(encoding='utf-8')
-    for asset in ('collection.js', 'style.css', 'engine.js', 'app.js', 'account.js'):
+    for asset in ('artist-identity.js','artist-registry.js','collection.js', 'style.css', 'engine.js', 'app.js', 'account.js'):
         digest = hashlib.sha256((STATIC_DIR / asset).read_bytes()).hexdigest()[:16]
         html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
     return HTMLResponse(html, headers={

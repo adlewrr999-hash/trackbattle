@@ -33,6 +33,8 @@ class MusicBrainzSource:
         data = mb('artist', {'query':f'artist:"{term}" OR alias:"{term}"','offset':offset,'limit':25})
         artists = [{'id':a['id'], 'name':a['name'], 'source':self.label,
                     'profileUrl':'https://musicbrainz.org/artist/'+a['id'],
+                    'aliases':[alias['name'] for alias in a.get('aliases',[]) if alias.get('name')],
+                    'country':a.get('country',''), 'genres':[t['name'] for t in a.get('tags',[]) if t.get('name')],
                     'detail':' · '.join(filter(None,[a.get('disambiguation'),a.get('type'),a.get('country')]))}
                    for a in data.get('artists',[])]
         end = offset + len(artists)
@@ -144,3 +146,16 @@ def find(source:str, q:str=Query(min_length=1,max_length=150), cursor:str=Query(
 @router.get('/{source}/artists/{key}/collection')
 def collection(source:str, key:str, cursor:str=Query('0',max_length=40), rare:bool=False):
     return source_for(source).collection(key,cursor,rare)
+
+@router.get('/musicbrainz/artists/{key}/identity')
+def artist_evidence(key: UUID, recordings: bool = False):
+    """Only public identity evidence, fetched on demand for actual candidates."""
+    artist_id = str(key)
+    if recordings:
+        data = mb('recording', {'artist':artist_id,'limit':100,'inc':'artist-credits'})
+        return {'titles':[r['title'] for r in data.get('recordings',[])
+                          if credits(r.get('artist-credit',[]))[:1] == [artist_id] and r.get('title')]}
+    data = mb('artist/'+artist_id, {'inc':'url-rels aliases'})
+    return {'officialLinks':[r['url']['resource'] for r in data.get('relations',[])
+                             if r.get('url',{}).get('resource') and not r.get('ended')],
+            'aliases':[a['name'] for a in data.get('aliases',[]) if a.get('name')]}

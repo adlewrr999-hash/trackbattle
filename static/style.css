@@ -1147,3 +1147,7 @@ summary { cursor:pointer; padding:8px 0; }
     .arena .track-caption .artist-portrait { width:20px; height:20px; }
     .arena .track-card .links { padding-block:5px; }
 }
+.catalog-logo { width:16px; height:16px; object-fit:contain; vertical-align:middle; filter:invert(1); margin-inline:2px; }
+.catalog-mark { margin-inline:3px; }
+.credit-portrait { align-items:center; }
+.credit-portrait .catalog-logo { width:13px; height:13px; }

@@ -24,7 +24,7 @@ router = APIRouter()
 providers = ('google', 'spotify', 'custom:yandex')
 keys = frozenset({
     'tb-saved', 'tb-community-history', 'tb-community', 'tb-history-removed',
-    'tb-music-references','tb-artist-library', 'tb-presets', 'tb-ui-settings', 'tb-builder', 'tb-token', 'profile',
+    'tb-artist-matches','tb-music-references','tb-artist-library', 'tb-presets', 'tb-ui-settings', 'tb-builder', 'tb-token', 'profile',
 })
 max_bytes = 12 * 1024 * 1024
 access_cookie = '__Host-tb_access'
@@ -476,7 +476,7 @@ async def write_account(request: Request):
     capability=data.get('tb-token')
     if capability is not None and (not isinstance(capability,str) or not 24<=len(capability)<=128):
         raise HTTPException(422,'Некорректный ключ турниров.')
-    for name in ('tb-saved','tb-community-history','tb-community','tb-history-removed','tb-music-references','tb-artist-library','tb-presets'):
+    for name in ('tb-saved','tb-community-history','tb-community','tb-history-removed','tb-artist-matches','tb-music-references','tb-artist-library','tb-presets'):
         if name in data and not isinstance(data[name], list):
             raise HTTPException(422,'Некорректный список сохранений.')
     for name in ('profile','tb-builder','tb-ui-settings'):
@@ -503,6 +503,7 @@ def update_account(profile, expected, revision, payload):
                            "ON CONFLICT DO NOTHING", (profile['id'],secrets.token_urlsafe(32)))
         row=connection.execute('''UPDATE accounts SET data=
             (CASE WHEN data->'tb-music-references' IS NOT NULL THEN jsonb_build_object('tb-music-references',data->'tb-music-references') ELSE '{}'::jsonb END)
+            || (CASE WHEN data->'tb-artist-matches' IS NOT NULL THEN jsonb_build_object('tb-artist-matches',data->'tb-artist-matches') ELSE '{}'::jsonb END)
             || CAST(? AS jsonb) ||
             CASE WHEN data->'tb-token' IS NOT NULL THEN jsonb_build_object('tb-token',data->'tb-token') ELSE '{}'::jsonb END,
             revision=revision+1

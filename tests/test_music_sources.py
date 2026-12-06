@@ -43,3 +43,18 @@ def test_private_oauth_credentials_do_not_activate_catalog(monkeypatch, service)
     with pytest.raises(HTTPException) as error:
         music_sources.source_for(service)
     assert error.value.status_code == 503
+
+
+def test_identity_evidence_excludes_ended_links_and_scopes_titles_to_primary_artist():
+    from uuid import UUID
+    with patch.object(music_sources,'mb',return_value={'relations':[
+        {'url':{'resource':'https://genius.com/artists/Gonefludd'}},
+        {'url':{'resource':'https://genius.com/artists/Old'},'ended':True}
+    ],'aliases':[{'name':'alias'}]}) as request:
+        assert music_sources.artist_evidence(UUID(ARTIST)) == {
+            'officialLinks':['https://genius.com/artists/Gonefludd'],'aliases':['alias']}
+        request.assert_called_once_with('artist/'+ARTIST,{'inc':'url-rels aliases'})
+    def row(title, *ids):
+        return {'title':title,'artist-credit':[{'artist':{'id':i}} for i in ids]}
+    with patch.object(music_sources,'mb',return_value={'recordings':[row('Solo',ARTIST),row('Guest','other',ARTIST)]}):
+        assert music_sources.artist_evidence(UUID(ARTIST),True)=={'titles':['Solo']}
