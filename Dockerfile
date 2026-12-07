@@ -8,6 +8,7 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && mkdir /data \
     && chown trackbattle:trackbattle /data
 COPY --chmod=0644 music_sources.py music_store.py music_metadata.py catalog.py genius_catalog.py yandex_music.py extra_catalog.py accounts.py storage.py server.py ./
+COPY trackbattle_ai ./trackbattle_ai
 COPY migrations ./migrations
 COPY static ./static
 RUN chmod -R a+rX ./static

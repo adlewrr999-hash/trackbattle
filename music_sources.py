@@ -13,6 +13,9 @@ from storage import connect
 from catalog import mb, recording
 import genius_catalog
 import music_store
+from trackbattle_ai.search import intent
+from trackbattle_ai.genres import hints
+from trackbattle_ai.classifier import analyze, RULES
 from music_metadata import classify
 
 router = APIRouter(prefix='/api/catalog')
@@ -150,7 +153,15 @@ def capabilities():
 
 @router.get('/local/artists')
 def local_artists(q:str=Query(min_length=1,max_length=150)):
-    return {'local':True,'artists':music_store.local_search('artist',q)}
+    found=music_store.local_search('artist',q)
+    known={a['id'] for a in found}
+    if len(found)<15:
+        for t in music_store.local_search('track',q,limit=8):
+            for key,name in t.get('creditNames',{}).items():
+                if key not in known:
+                    found.append({'id':key,'name':name,'source':'MusicBrainz','profileUrl':'https://musicbrainz.org/artist/'+key,'detail':'По композиции · '+t['title']})
+                    known.add(key)
+    return {'local':True,'artists':found}
 
 
 @router.get('/{source}/artists')
@@ -158,7 +169,11 @@ def find(source:str, q:str=Query(min_length=1,max_length=150), cursor:str=Query(
     if not q.strip():
         raise HTTPException(422,'Введи имя артиста.')
     adapter=source_for(source)
-    return music_store.search_artists(adapter,q.strip(),cursor) if source=='musicbrainz' else adapter.search(q.strip(),cursor)
+    if source!='musicbrainz':return adapter.search(q.strip(),cursor)
+    results=music_store.search_artists(adapter,q.strip(),cursor)
+    for a in results['artists']:
+        if a.get('genres'):a['genreHints']=hints(a['genres'])
+    return results
 
 
 @router.get('/{source}/artists/{key}/collection')
@@ -169,7 +184,9 @@ def collection(source:str, key:str, cursor:str=Query('0',max_length=100), rare:b
         except ValueError: raise HTTPException(422,'Некорректный ID исполнителя.')
         return music_store.collection(adapter,key,cursor,rare,refresh)
     result=adapter.collection(key,cursor,rare)
-    for t in result['tracks']:t['classification']=classify(t)
+    for t in result['tracks']:
+        t['classification']=classify(t)
+        t['analysis']={**analyze(t),'algorithm':RULES,'analyzed':int(time.time())}
     return {**result,'updated':int(time.time())}
 
 @router.get('/musicbrainz/artists/{key}/identity')
@@ -197,23 +214,47 @@ def artist_evidence(key: UUID, recordings: bool = False):
     return {'officialLinks':links,'aliases':aliases}
 
 
+@router.get('/query-intent')
+def query_intent(q:str=Query(min_length=1,max_length=150)):
+    return intent(q)
+
+
+def matches_filters(track,filters):
+    return all(set(values)<=set(track['classification'].get(axis,[])) for axis,values in filters.items())
+
+
 @router.get('/songs')
 def songs(q:str=Query(min_length=1,max_length=150),artist:str=Query('',max_length=150),
           key:str=Query('',max_length=100),source:str='musicbrainz',external:bool=False):
     source_for(source)
+    parsed=intent(q)
+    filters=parsed['filters']
+    artist_query=bool(filters and not artist and not key)
+    if artist_query:artist=parsed['text']
+    if filters:q='' if artist_query else parsed['text']
     local=[]
-    if source=='musicbrainz':
+    if source=='musicbrainz' and artist_query:
+        for a in music_store.local_search('artist',artist,limit=3):
+            local.extend(music_store.artist_matches(a['id'],filters))
+    elif source=='musicbrainz':
         local=music_store.local_search('track',q,key)
         if artist and not key:local=[t for t in local if music_store.fold(artist) in music_store.fold(t['artist'])]
-    if not external:return {'tracks':local}
+    local=[t for t in local if matches_filters(t,filters)]
+    if not external:return {'tracks':local,'filters':filters}
     if source=='musicbrainz':
         def literal(s):
             return '"'+s.replace('\\','\\\\').replace('"','\\"')+'"'
-        term='recording:'+literal(q)
+        parts=['recording:'+literal(q)] if q else []
+        if artist_query and ('version' in filters or 'status' in filters):
+            markers={'alternate':'alternate OR alternative OR OG','unreleased':'unreleased OR leaked','remaster':'remaster OR remastered'}
+            value=next(iter(filters.get('version') or filters['status']))
+            words=markers.get(value,value)
+            parts.append(f'(recording:({words}) OR comment:({words}))')
+        term=' AND '.join(parts)
         if key:
-            try: term+=' AND arid:'+str(UUID(key))
+            try: term=' AND '.join(filter(None,[term,'arid:'+str(UUID(key))]))
             except ValueError:raise HTTPException(422,'Некорректный ID исполнителя.')
-        elif artist:term+=' AND artist:'+literal(artist)
+        elif artist:term=' AND '.join(filter(None,[term,'artist:'+literal(artist)]))
         data=mb('recording',{'query':term,'limit':35})
         items=[recording(r,key or credits(r.get('artist-credit',[]))[0]) for r in data.get('recordings',[])
                if credits(r.get('artist-credit',[])) and (not key or key in credits(r['artist-credit']))]
@@ -234,7 +275,7 @@ def songs(q:str=Query(min_length=1,max_length=150),artist:str=Query('',max_lengt
     else:raise HTTPException(503,'Поиск записей недоступен.')
     for t in items:t['classification']=classify(t)
     if items and source=='musicbrainz':music_store.remember_discovery(items)
-    return {'tracks':list({t['id']:t for t in local+items}.values())}
+    return {'tracks':list({t['id']:t for t in local+items if matches_filters(t,filters)}.values()),'filters':filters}
 
 
 

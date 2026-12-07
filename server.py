@@ -20,6 +20,9 @@ app=FastAPI(title='TrackBattle',version='0.1.0')
 from music_sources import router as catalog_router
 app.include_router(accounts_router)
 app.include_router(catalog_router)
+from trackbattle_ai.lab import public as ai_public, router as ai_lab
+app.include_router(ai_public)
+app.include_router(ai_lab)
 @app.get('/api/health')
 def health():return {'ok':True,'provider':'MusicBrainz'}
 class CollectionLink(BaseModel):
@@ -527,7 +530,7 @@ STATIC_DIR = ROOT / 'static'
 @app.api_route('/index.html', methods=['GET', 'HEAD'], include_in_schema=False)
 def frontend():
     html = (STATIC_DIR / 'index.html').read_text(encoding='utf-8')
-    for asset in ('artist-identity.js','artist-registry.js','discography.js','collection.js', 'style.css', 'engine.js', 'app.js', 'account.js'):
+    for asset in ('ai-lab.js','recommendations.js','artist-identity.js','artist-registry.js','discography.js','collection.js', 'style.css', 'engine.js', 'app.js', 'account.js'):
         digest = hashlib.sha256((STATIC_DIR / asset).read_bytes()).hexdigest()[:16]
         html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
     return HTMLResponse(html, headers={

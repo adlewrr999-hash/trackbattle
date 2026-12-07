@@ -1,7 +1,8 @@
 """Public catalog populated exclusively by upstream adapters. Personal choices live in account snapshots."""
 import json
 import time
-from difflib import SequenceMatcher
+from trackbattle_ai import store as intelligence
+from trackbattle_ai.search import rank
 from uuid import uuid4
 
 from fastapi import HTTPException
@@ -41,8 +42,8 @@ def local_search(kind,query,artist='',limit=40):
         ranked=[]
         for r in rows:
             names=r['search_name'].split('|')
-            score=max(1 if search==n else .94 if search in n else SequenceMatcher(None,search,n).ratio() for n in names)
-            if score>=.54:ranked.append((score,json.loads(r['data'])))
+            score=rank(search,names)
+            if score>=.58:ranked.append((score,json.loads(r['data'])))
         result=[t for _,t in sorted(ranked,key=lambda pair:-pair[0])[:limit]]
         if kind=='track':
             for t in result:
@@ -109,7 +110,7 @@ def persist(db,artist,section,tracks):
         roles[key]=sorted(combined-{'unknown'}) or ['unknown']
         old=records.get(key,{})
         record={**old,**{k:v for k,v in track.items() if v not in ('',None,[]) and k not in
-                         ('editions','sourceArtists','isGuest','artistName','classification')}}
+                         ('editions','sourceArtists','isGuest','artistName','classification','analysis')}}
         record['isrcs']=sorted(set(old.get('isrcs',[])+track.get('isrcs',[])))
         record['releaseIds']=list(dict.fromkeys(old.get('releaseIds',[])+track.get('releaseIds',[])))
         record['classification']=dict(info)
@@ -144,6 +145,8 @@ def persist(db,artist,section,tracks):
     db.executemany('INSERT INTO music_credits VALUES(?,?,?,?) ON CONFLICT(artist,section,recording) DO UPDATE SET role=excluded.role',
                    [(artist,section,key,dump(role)) for key,role in roles.items()])
 
+    intelligence.refresh(db,ids)
+
 
 def hydrate(db,tracks):
     if not tracks:return
@@ -171,6 +174,7 @@ def hydrate(db,tracks):
 
 def apply_approved(db,tracks):
     if not tracks:return
+    intelligence.annotate(db,tracks)
     by_id={}
     for t in tracks:by_id.setdefault(t['id'],[]).append(t)
     keys=list(by_id)
@@ -246,7 +250,31 @@ def apply_patch(track,patch):
         if k in ('title','url'):track[k]=v
         elif k in ('status','type','version','role'):
             if k=='role' and patch.get('roleArtist') not in track.get('sourceArtists',[]):continue
+            if k=='version' and track.get('analysis'):
+                # Historical human corrections outrank advisory predictions for the viewer.
+                track['analysis']={**track['analysis'],'suggestions':[]}
             f=track.setdefault('classification',{})
             f[k]=v
             f['evidence']=[e for e in f.get('evidence',[]) if e['axis']!=k]+[
                 {'axis':k,'value':value,'confidence':'high','reason':'Подтверждено модератором','url':patch.get('url') or track.get('url','')} for value in v]
+
+
+def artist_matches(artist,filters):
+    # Filter by facets across the artist, including moderated labels after hydration.
+    from music_sources import matches_filters
+    parameters=[artist]
+    clauses=[]
+    for axis,values in filters.items():
+        for value in values:
+            clauses.append('EXISTS (SELECT 1 FROM ai_facets f WHERE f.recording=r.id AND f.axis=? AND f.value=?)')
+            parameters.extend([axis,value])
+    # Include human overrides and old, not-yet-indexed rows in the bounded candidate pool.
+    where=" AND ".join(clauses) or '1=1'
+    with connect() as db:
+        rows=db.execute(f"""SELECT data FROM music_recordings r WHERE id IN (SELECT recording FROM music_credits WHERE artist=?)
+            AND (({where}) OR EXISTS (SELECT 1 FROM music_corrections c WHERE c.recording=r.id AND c.status='approved')
+            OR NOT EXISTS (SELECT 1 FROM ai_analysis a WHERE a.recording=r.id)) ORDER BY id LIMIT 200""",tuple(parameters)).fetchall()
+        tracks=[json.loads(r['data']) for r in rows]
+        for t in tracks:t['sourceArtists']=[artist]
+        hydrate(db,tracks)
+        return [t for t in tracks if matches_filters(t,filters)][:40]

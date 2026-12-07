@@ -30,7 +30,7 @@ def database(tmp_path,monkeypatch,request):
     dsn=os.environ['TRACKBATTLE_TEST_POSTGRES']
     assert urlsplit(dsn).hostname in ('localhost','127.0.0.1')
     schema='test_music_'+uuid4().hex
-    ddl=(Path(storage.ROOT)/'migrations/003_music_catalog.sql').read_text().replace('trackbattle_private',schema)
+    ddl='\n'.join(path.read_text() for path in sorted((storage.ROOT/'migrations').glob('*.sql')) if path.name[:3]>='003').replace('trackbattle_private',schema)
     with psycopg.connect(dsn) as db:
         db.execute('CREATE SCHEMA '+schema)
         db.execute(ddl)

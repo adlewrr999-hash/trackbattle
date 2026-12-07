@@ -72,7 +72,7 @@ function editRecording(t, patch, onApply, onPropose) {
     <label>Название<input name="title" required maxlength="500" value="${esc(t.title)}"></label>
     <label>Ссылка<input type="url" name="url" value="${esc(safeUrl(t.url))}" maxlength="1000"></label>
     <div class="facet-edit">${Object.entries(axes).map(([axis,opts])=>`<details><summary>${axisNames[axis]} · ${esc(f[axis].map(v=>opts[v]).join(', '))}</summary>${Object.keys(opts).map(v=>`<label><input type="checkbox" name="${axis}" value="${v}" ${f[axis].includes(v)?'checked':''}> ${opts[v]}</label>`).join('')}</details>`).join('')}</div>
-    <details><summary>Основания классификации</summary>${f.evidence.map(e=>`<p>${esc(axisNames[e.axis])} · ${esc(axes[e.axis]?.[e.value]||e.value)} · ${esc(levels[e.confidence]||'')}<small>${esc(e.reason)} ${safeUrl(e.url)?`<a href="${esc(safeUrl(e.url))}" target="_blank" rel="noopener noreferrer">Источник ↗</a>`:''}</small></p>`).join('')||'Источник не передал подтверждения.'}</details>
+    <details><summary>Основания классификации</summary>${t.analysis?`<p>TrackBattle AI · ${esc(t.analysis.algorithm.slice(0,16))} · ${esc(new Date(t.analysis.analyzed*1000).toLocaleDateString('ru-RU'))}</p>${t.analysis.flags.map(v=>`<small>${esc(v)}</small>`).join('')}${t.analysis.suggestions?.length?`<p>Модель предлагает проверить: ${esc(t.analysis.suggestions.map(k=>axes.version[k]).join(', '))}</p>`:''}`:''}${f.evidence.map(e=>`<p>${esc(axisNames[e.axis])} · ${esc(axes[e.axis]?.[e.value]||e.value)} · ${esc(levels[e.confidence]||'')}<small>${esc(e.reason)} ${safeUrl(e.url)?`<a href="${esc(safeUrl(e.url))}" target="_blank" rel="noopener noreferrer">Источник ↗</a>`:''}</small></p>`).join('')||'Источник не передал подтверждения.'}</details>
     <div class="actions"><button class="primary">Сохранить у меня</button>${onPropose?'<button value="propose">Предложить модератору</button>':''}</div><p role="status"></p></form>`;
     document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.querySelector('[data-close]').onclick=()=>dialog.close();
     dialog.querySelector('form').onsubmit=async e=>{
@@ -134,7 +134,15 @@ async function openCollection(artists,rare=false,initial=[]) {
     }
     function rebuild(){
         const patches=Object.assign({},...persons.map(p=>p.data.patches)),joins=Object.assign({},...persons.map(p=>p.data.joins));
-        const apart=new Set(persons.flatMap(p=>p.data.apart)), idx=recordingIndex([],apart),records=idx.records;
+        const apart=new Set(persons.flatMap(p=>p.data.apart));
+        for(const t of raw.values())if(t.analysis?.rejected?.length)apart.add(t.id);
+        for(const t of raw.values()){
+            for(const other of t.analysis?.confirmed||[]){
+                if(!raw.has(other)||t.id<other||joins[t.id]||apart.has(t.id)||apart.has(other))continue;
+                joins[t.id]=other;
+            }
+        }
+        const idx=recordingIndex([],apart),records=idx.records;
         for(const original of raw.values()){
             const t=structuredClone(original),change=patches[t.id];
             t.classification=facets(t);
@@ -276,6 +284,20 @@ async function openCollection(artists,rare=false,initial=[]) {
         if(!box)return;
         const ownerIndex=persons.findIndex(p=>p.data===owner);
         const controls=document.createElement('details');controls.innerHTML=`<summary>Совпадения записей</summary><label>Другая запись<select><option value="">Выбери подтверждённый дубликат</option>${items.filter(x=>x.id!==t.id&&owns(x,ownerIndex)).map(x=>`<option value="${esc(x.id)}">${esc(x.title+' · '+x.source)}</option>`).join('')}</select></label><button type="button" data-merge>Объединить у меня</button><button type="button" data-split ${trackIds(t).length<2?'disabled':''}>Разделить записи</button>`;box.append(controls);
+        if(recordingId.test(t.id)){
+            const graph=document.createElement('details');graph.innerHTML='<summary>Связи TrackBattle AI</summary><div></div>';box.append(graph);
+            graph.ontoggle=async()=>{if(!graph.open)return;const out=graph.querySelector('div');
+                try{const rows=await api('/api/ai/recordings/'+t.id+'/relations');out.textContent=rows.map(r=>r.title+' · '+r.kind+' · '+(r.decision==='confirmed'?'Подтверждено':'Кандидат')+' · '+JSON.parse(r.evidence).reason).join(' / ')||'Связей пока нет.';}catch(err){out.textContent=err.message;}};
+            if(Account.state()){
+                controls.insertAdjacentHTML('beforeend','<button type="button" data-propose-pair>Предложить объединение</button><button type="button" data-propose-split>Предложить разделение</button>');
+                for(const button of controls.querySelectorAll('[data-propose-pair],[data-propose-split]'))button.onclick=async()=>{
+                    const other=controls.querySelector('select').value||(t.analysis?.confirmed||[])[0];
+                    if(!recordingId.test(other||''))return toast('Выбери вторую запись из общего каталога.');
+                    const reason=prompt('Основание для модератора')?.trim();if(!reason)return;
+                    try{await api('/api/ai/relations/propose',{left:t.id,right:other,action:button.hasAttribute('data-propose-pair')?'merge':'split',reason});toast('Предложение отправлено');}catch(err){toast(err.message);}
+                };
+            }
+        }
         controls.onclick=e=>{
             if(e.target.matches('[data-merge]')){const child=controls.querySelector('select').value;if(!child)return;owner.joins[child]=t.id;}
             else if(e.target.matches('[data-split]')){owner.apart=[...new Set([...owner.apart,...trackIds(t)])];for(const k of trackIds(t))delete owner.joins[k];}

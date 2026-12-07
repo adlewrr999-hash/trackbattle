@@ -5,10 +5,10 @@ import unicodedata
 TRANSLIT = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
                     ("a","b","v","g","d","e","yo","zh","z","i","y","k","l","m","n","o","p","r","s","t","u","f","kh","ts","ch","sh","shch","","y","","e","yu","ya")))
 VERSIONS = {
-    'remix':r'remix|ремикс', 'alternate':r'alternat(?:e|ive)(?: version)?|early version|og(?: version)?|альтернатив\w*|ранняя версия',
-    'demo':r'demo|демо\w*', 'instrumental':r'instrumental|инструментал\w*',
+    'remix':r'remix|ремикс', 'alternate':r'alternat(?:e|ive)(?: version)?|early version|rough mix|ранний микс|og(?: version)?|альтернатив\w*|ранняя версия',
+    'demo':r'demo|демо\w*|rough demo|черновик', 'instrumental':r'instrumental|инструментал\w*',
     'live':r'live|концерт\w*', 'acoustic':r'acoustic|акустич\w*',
-    'snippet':r'snippet|отрывок|сниппет', 'extended':r'extended|расширенн\w*',
+    'snippet':r'snippet|short preview|отрывок|сниппет|снипет', 'extended':r'extended|расширенн\w*',
     'short':r'radio edit|short(?:ened)? version|сокращ[её]нн\w*',
     'sped':r'sped[ -]?up|ускоренн\w*', 'slowed':r'slowed|замедленн\w*',
     'remaster':r'remaster(?:ed)?|ремастер\w*','clean':r'clean(?: version)?','explicit':r'explicit(?: version)?',
@@ -34,7 +34,9 @@ def marker(pattern,text):
 def classify(track):
     title=track['title']
     parts=[next(p for p in m.groups() if p is not None) for m in QUALIFIER.finditer(title)]
+    # Negations in source comments refer to a different version surprisingly often.
     context=' '.join(parts+[track.get('evidence','')])
+    context=re.sub(r'\b(?:not (?:an? )?|не )(?:remix|demo|live|unreleased|leaked|ремикс|демо|слив)\b','',context,flags=re.I)
     result={k:[] for k in ('status','type','version','role')}
     evidence=[]
     def add(axis,value,confidence,reason):

@@ -8,7 +8,9 @@ const ArtistIdentity = (() => {
     const fold = s => String(s||'').normalize('NFKD').toLowerCase().replace(/\p{M}/gu,'').replace(/[^\p{L}\p{N}]+/gu,'');
     const names = p => [p.name,...(p.aliases||[])].map(fold).filter(Boolean);
     const overlap = (a,b) => a.some(v=>b.includes(v));
-    const similar = (a,b) => overlap(names(a),names(b));
+    const translit = ['a','b','v','g','d','e','e','zh','z','i','y','k','l','m','n','o','p','r','s','t','u','f','kh','ts','ch','sh','shch','','y','','e','yu','ya'];
+    const latin = s => s.replace(/[а-яё]/g,c=>translit['абвгдеёжзийклмнопрстуфхцчшщъыьэюя'.indexOf(c)]);
+    const similar = (a,b) => overlap(names(a).map(latin),names(b).map(latin));
     const pair = (a,b) => JSON.stringify([a,b].sort());
     function parts(a) {
         if(a.memberProfiles?.length) return a.memberProfiles;

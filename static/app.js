@@ -49,7 +49,7 @@ function render(){
     });
     if(viewPage==='archive')archive();
     else if(viewPage==='library')artistLibrary();
-    else if(viewPage==='statistics')userStatistics();
+    else if(viewPage==='statistics'){userStatistics();preferencePanel();}
     else if(viewPage==='settings')settingsPage();
     else if(viewPage==='account-test')accountTestPage();
     else if(viewPage==='account')accountPage();
@@ -94,7 +94,7 @@ function resultsHtml() {
     if(!searchResults.length && !more) return '';
     const rows=searchResults.map((a,i)=>{
         const added=draft.artists.some(item=>sameArtist(item,a));
-        return `<div class="result">${artistAvatar(a)}<div class="grow"><button class="artist-name" data-search-collection="${i}">${esc(a.name)}</button><small>${esc([a.detail,a.source].filter(Boolean).join(' · '))} ${sourceBadges(a)}</small></div>${['all','extended'].includes(catalogMode()) && (ArtistIdentity.parts(a).length>1 || discovered.some(b=>a!==b && ArtistIdentity.similar(a,b)))?`<button data-review="${i}">Профили</button>`:''}<button data-add="${i}" ${added?'disabled':''}>${added?'Добавлен':'Добавить'}</button></div>`;
+        return `<div class="result">${artistAvatar(a)}<div class="grow"><button class="artist-name" data-search-collection="${i}">${esc(a.name)}</button><small>${esc([a.detail,a.source,...(a.genreHints||[]).map(h=>h.genre)].filter(Boolean).join(' · '))} ${sourceBadges(a)}</small></div>${['all','extended'].includes(catalogMode()) && (ArtistIdentity.parts(a).length>1 || discovered.some(b=>a!==b && ArtistIdentity.similar(a,b)))?`<button data-review="${i}">Профили</button>`:''}<button data-add="${i}" ${added?'disabled':''}>${added?'Добавлен':'Добавить'}</button></div>`;
     }).join('');
     return `<div class="scroll" style="max-height:300px">${rows}</div><div class="pagination"><button id="prev-search" ${searchOffset===0?'disabled':''}>←</button><small>${searchResults.length?searchOffset+1:0}–${searchOffset+searchResults.length} / ${searchTotal}</small><button id="next-search" ${searchOffset+25>=searchTotal?'disabled':''}>→</button>${more?'<button id="more-search">Ещё из каталога</button>':''}</div>`;
 }
@@ -113,6 +113,16 @@ async function doSearch(append=false) {
     if(!append){rawResults=[];discovered=[];searchCursors={};searchOffset=0;}
     $('#results').textContent='Ищу исполнителей…';
     await capabilitiesReady;
+    if(!append && /\s/.test(term)){
+        try {
+            const parsed=await catalogPage('/api/catalog/query-intent?q='+encodeURIComponent(term),request.signal);
+            if(request.signal.aborted || !inBuilder() || $('#search')?.value.trim()!==term)return;
+            if(parsed.filters && Object.keys(parsed.filters).length){
+                const songs=$('#song-search');songs.closest('details').open=true;songs.elements.title.value=term;
+                songs.elements.artist.value='';$('#results').textContent='Результаты в разделе «Поиск композиций».';songs.requestSubmit();return;
+            }
+        } catch {if(request.signal.aborted)return;}
+    }
     const services=catalogIds(catalogMode()).filter(k=>!append || searchCursors[k]);
     if(!append && services.includes('musicbrainz')){
         try {
@@ -1775,7 +1785,7 @@ function artistLibraryCard(artistId) {
 }
 
 
-const defaultUiSettings={catalogMode:'all',provider:'youtube',glow:'normal',motion:'system',density:'normal',fullscreen:false,collapsed:false};
+const defaultUiSettings={personalRanking:false,catalogMode:'all',provider:'youtube',glow:'normal',motion:'system',density:'normal',fullscreen:false,collapsed:false};
 let uiSettings={...defaultUiSettings,...get('tb-ui-settings',{})};
 if (!matchPlayers[uiSettings.provider]) uiSettings.provider='youtube';
 const layoutRoot=$('.studio');
@@ -2091,7 +2101,7 @@ function accountPage() {
           <button id="account-settings">Настройки</button><button id="account-logout">Выйти</button>
           <button class="danger" id="account-delete">Удалить аккаунт</button></div>`
           : '<button id="account-guest">Продолжить как гость</button>'}
-        ${session?.catalogModerator?'<details data-moderation><summary>Предложения для общего каталога</summary><div data-queue></div></details>':''}
+        ${session?.catalogModerator?'<button data-ai-lab>TrackBattle AI Lab</button><details data-moderation><summary>Предложения для общего каталога</summary><div data-queue></div></details>':''}
         ${Account.testing()?`<p>Закрытая проверка активна в этом браузере.${session?' UUID аккаунта <code>'+esc(session.id)+'</code>':''}</p>`:''}
         <p id="account-status" role="status">${esc(Account.notice())}</p></section>`;
     const perform = async (button, action)=>{
@@ -2099,6 +2109,7 @@ function accountPage() {
         try { await action(); } catch(error) { toast(error.message); }
         finally {button.disabled=false;}
     };
+    app.querySelector('[data-ai-lab]')?.addEventListener('click',()=>openAiLab());
     const moderation=app.querySelector('[data-moderation]');
     if(moderation)moderation.ontoggle=async()=>{
         if(!moderation.open)return;

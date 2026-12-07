@@ -1165,3 +1165,8 @@ summary { cursor:pointer; padding:8px 0; }
 .music-edit { max-height:85dvh; overflow:auto; width:min(540px,94vw); }
 .music-collection summary,.music-edit summary,.song-search summary { cursor:pointer; padding:8px; }
 .song-search form { display:flex; gap:6px; flex-wrap:wrap; }.song-search input { flex:1; min-width:130px; }
+
+.ai-lab article {padding:.7rem 0;border-bottom:1px solid var(--border,#3f3750)}
+.ai-lab small,.ai-lab [data-confirm] {display:block;margin:.35rem 0}
+.ai-lab [data-body] > details {margin:1rem 0}
+.ai-lab .checks {display:flex;flex-wrap:wrap;gap:.45rem 1rem}

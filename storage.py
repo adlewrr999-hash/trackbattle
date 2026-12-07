@@ -50,5 +50,6 @@ def initialize():
     with connect() as connection:
         connection.execute('CREATE TABLE IF NOT EXISTS battles(id TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL, public INTEGER NOT NULL)')
         connection.execute('CREATE TABLE IF NOT EXISTS votes(battle TEXT, match TEXT, voter TEXT, score INTEGER, PRIMARY KEY(battle,match,voter))')
-        sql=(ROOT/'migrations/003_music_catalog.sql').read_text(encoding='utf-8')
-        connection.executescript(sql.replace('SET search_path TO trackbattle_private;', ''))
+        for path in sorted((ROOT/'migrations').glob('*.sql')):
+            if path.name[:3] >= '003':
+                connection.executescript(path.read_text().replace('SET search_path TO trackbattle_private;', ''))

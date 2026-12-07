@@ -530,6 +530,8 @@ def delete_account(request: Request):
             key=hashlib.sha256(capability.encode()).hexdigest()
             connection.execute('DELETE FROM votes WHERE voter=?',(key,))
             connection.execute('DELETE FROM battles WHERE owner=?',(key,))
+        connection.execute("UPDATE ai_audit SET actor='' WHERE actor=?",(profile['id'],))
+        connection.execute("UPDATE ai_proposals SET actor='' WHERE actor=?",(profile['id'],))
         connection.execute("UPDATE music_corrections SET author='' WHERE author=?",(profile['id'],))
         connection.execute('DELETE FROM auth.users WHERE id=?',(profile['id'],))
     response=private(JSONResponse({'ok':True}))
