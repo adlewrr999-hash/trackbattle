@@ -86,10 +86,13 @@ function editRecording(t, patch, onApply, onPropose) {
     dialog.showModal();
 }
 async function openCollection(artists,rare=false,initial=[]) {
-    const mode=catalogMode(),target=draft, controller=new AbortController();
+    const mode=catalogMode(),scope=Account.scope(builderKey),controller=new AbortController();
     if(!['all','extended'].includes(mode))artists=artists.map(a=>strictProfile(a,mode)).filter(Boolean);
     if(!artists.length)return toast('Выбери исполнителя из доступного каталога.');
-    const persons=artists.map(a=>loadPersonal(a,mode));
+    const persons=artists.map(a=>{
+        const person=loadPersonal(a,mode);
+        return {...person,baseline:structuredClone(person.data)};
+    });
     const single=artists.length===1, pref=persons[0].data;
     const owns=(t,i)=>artistOwns(artists[i],t);
     const seeds=new Set(), raw=new Map(), selected=new Set(), excluded=new Set(), savedIds=new Set(), problems=[],expanded=new Set();
@@ -111,8 +114,9 @@ async function openCollection(artists,rare=false,initial=[]) {
     <button data-all>Выбрать найденные</button><button data-none>Снять выделение</button></div>
     ${single?`<details data-sets><summary>Мои наборы</summary><select data-set aria-label="Сохранённый набор"></select><div class="actions">${Object.entries({use:'Выбрать набор',create:'Создать',update:'Сохранить выбор в набор',rename:'Переименовать',remove:'Удалить'}).map(([k,v])=>`<button data-set-action="${k}">${v}</button>`).join('')}</div></details>`:''}
     <p data-status role="status"></p><div data-list class="collection-list"></div><div class="actions"><button data-prev>←</button><span data-page></span><button data-next>→</button></div>
-    <footer class="actions"><button data-save>Сохранить коллекцию</button><button data-apply class="primary">Применить к турниру</button></footer>`;
+    <p role="status" data-save-notice></p><p role="status" data-sync-notice></p><footer class="actions"><button data-save>Сохранить коллекцию</button><button data-apply class="primary">Применить к турниру</button></footer>`;
     document.body.append(dialog);const q=s=>dialog.querySelector(s);
+    q('[data-sync-notice]').textContent=Account.syncWarning();
     dialog.onclose=()=>{controller.abort();dialog.remove();};q('[data-close]').onclick=()=>dialog.close();
     const input=q('input[type=search]'),view=q('[data-view]'), filters=dialog.querySelector('[data-filters]');
     const filter=k=>filters.querySelector('[name="'+k+'"]').value;
@@ -120,8 +124,8 @@ async function openCollection(artists,rare=false,initial=[]) {
         data.selected.forEach(id=>{selected.add(id);savedIds.add(id);});data.excluded.forEach(id=>excluded.add(id));
         Object.values(data.custom).forEach(addRaw);
     }
-    for(const t of [...target.tracks.filter(t=>artists.some(a=>artistOwns(a,t))),...initial]){
-        if(initial.includes(t) || (!target.excluded.includes(t.id) && !persons.some(({data},i)=>data.initialized && owns(t,i))))select(t,true);
+    for(const t of [...draft.tracks.filter(t=>artists.some(a=>artistOwns(a,t))),...initial]){
+        if(initial.includes(t) || (!draft.excluded.includes(t.id) && !persons.some(({data},i)=>data.initialized && owns(t,i))))select(t,true);
         addRaw(t);seeds.add(t.id);
     }
     const settings=single?pref.settings:{};
@@ -234,33 +238,74 @@ async function openCollection(artists,rare=false,initial=[]) {
             if(['instrumental','snippet'].includes(action)&&f.version.includes(action))select(t,false);
         }draw();
     };
-    function persist(){
+    function prepareCollection(){
+        if(scope!==Account.scope(builderKey)||Account.leaving())throw Error('Аккаунт изменился. Открой дискографию в нужном аккаунте.');
         const list=get(collectionKey,[]);
-        for(const [i,{data}] of persons.entries()){
-            const mine=items.filter(t=>owns(t,i)), known=new Set(mine.flatMap(trackIds));
-            data.selected=[...new Set([...data.selected.filter(id=>!known.has(id)&&selected.has(id)),...mine.filter(isSelected).flatMap(trackIds)])];
-            data.excluded=[...new Set([...data.excluded.filter(id=>!known.has(id)),...mine.flatMap(trackIds).filter(id=>excluded.has(id))])];
-            data.settings={view:view.value,...Object.fromEntries([...filters.querySelectorAll('[name]')].map(e=>[e.name,e.value]))};
-            data.initialized=true;
-        }
-        const updatedList=list.filter(r=>!persons.some(p=>p.ids.has(r.id)));
-        if(!put(collectionKey,[...updatedList,...persons.map(p=>p.data)]))return false;
-        savedIds.clear();persons.forEach(p=>p.data.selected.forEach(id=>savedIds.add(id)));return true;
+        const updates=persons.map(({data,baseline},i)=>{
+            const latest=loadPersonal(artists[i],mode).data;
+            // Keep sets and corrections written by another device while this dialog was open.
+            for(const k of ['sets','custom','patches','joins']){
+                for(const key of new Set([...Object.keys(baseline[k]),...Object.keys(data[k])])){
+                    if(JSON.stringify(baseline[k][key])===JSON.stringify(data[k][key]))continue;
+                    if(Object.hasOwn(data[k],key))latest[k][key]=data[k][key];
+                    else delete latest[k][key];
+                }
+            }
+            latest.apart=[...new Set([...latest.apart,...data.apart])];
+            const mine=items.filter(t=>owns(t,i)),known=new Set(mine.flatMap(trackIds));
+            latest.selected=[...new Set([...latest.selected.filter(id=>!known.has(id)&&(!baseline.selected.includes(id)||selected.has(id))),...mine.filter(isSelected).flatMap(trackIds)])];
+            latest.excluded=[...new Set([...latest.excluded.filter(id=>!known.has(id)),...[...known].filter(id=>excluded.has(id))])];
+            latest.settings={view:view.value,...Object.fromEntries([...filters.querySelectorAll('[name]')].map(e=>[e.name,e.value]))};
+            latest.initialized=true;
+            return latest;
+        });
+        return {updates,list:[...list.filter(r=>!persons.some(p=>p.ids.has(r.id))),...updates]};
     }
-    q('[data-save]').onclick=()=>{if(persist()){draw();toast('Коллекция сохранена');}};
+    function saved(updates){
+        savedIds.clear();
+        updates.forEach((value,i)=>{
+            Object.assign(persons[i].data,value);
+            persons[i].baseline=structuredClone(value);
+            value.selected.forEach(id=>savedIds.add(id));
+        });
+    }
+    function persist(){
+        try{
+            const next=prepareCollection();
+            writeLocalBatch([[collectionKey,next.list]]);saved(next.updates);
+            q('[data-save-notice]').textContent='Коллекция сохранена в этом браузере.';
+            return true;
+        }catch(error){q('[data-save-notice]').textContent=storageMessage(error);return false;}
+    }
+    q('[data-save]').onclick=()=>{if(persist())draw();};
     q('[data-apply]').onclick=()=>{
-        if(target!==draft)return dialog.close();
-        if(!persist())return;
-        const picked=items.filter(isSelected);
-        if(picked.length)addTournamentArtists(artists.filter((_,i)=>picked.some(t=>owns(t,i))));
-        const remove=new Set(items.flatMap(trackIds));
-        const allowed=new Set(picked.flatMap(trackIds));
-        draft.excluded=draft.excluded.filter(id=>!allowed.has(id));
-        const keep=draft.tracks.filter(t=>!trackIds(t).some(id=>remove.has(id)));
-        const combined=recordingIndex(keep, new Set(persons.flatMap(p=>p.data.apart)));
-        picked.forEach(t=>combined.add(structuredClone(t)));draft.tracks=[...combined.records.values()];
-        draft.catalogMode=mode;draft.loaded=true;draft.types=[...new Set([...draft.types,...picked.map(t=>t.category)])];
-        saveBuilder();dialog.close();if(inBuilder())home();toast('Выбрано для турнира: '+picked.length);
+        let picked;
+        try{
+            const personal=prepareCollection();
+            // The account timer can replace draft with a freshly deserialized copy.
+            // Apply this dialog's selection to the latest draft for its original catalog.
+            const modes={...sourceDrafts};
+            let current=draft;
+            if(catalogMode()!==mode){
+                modes[catalogMode()]=draft;
+                current=modes[mode]||{...defaults(),catalogMode:mode};
+                delete modes[mode];
+            }
+            picked=items.filter(isSelected);
+            const lineup=prepareTournamentArtists(artists.filter((_,i)=>picked.some(t=>owns(t,i))),current.artists,mode);
+            const represented=new Set(items.flatMap(trackIds)),allowed=new Set(picked.flatMap(trackIds));
+            const keep=current.tracks.filter(t=>!trackIds(t).some(id=>represented.has(id)));
+            const combined=recordingIndex(keep.map(t=>({...t})),new Set(persons.flatMap(p=>p.data.apart)));
+            for(const track of picked)combined.add(structuredClone(track));
+            const next={...current,artists:lineup.lineup,tracks:[...combined.records.values()],
+                excluded:current.excluded.filter(id=>!allowed.has(id)),catalogMode:mode,loaded:true,
+                types:[...new Set([...current.types,...picked.map(t=>t.category)])]};
+            const changes=[[collectionKey,personal.list],[builderKey,builderSnapshot(next,modes)]];
+            if(lineup.count)changes.push([libraryKey,lineup.entries]);
+            writeLocalBatch(changes);
+            draft=next;sourceDrafts=modes;saved(personal.updates);
+        }catch(error){q('[data-save-notice]').textContent=storageMessage(error);return;}
+        dialog.close();if(inBuilder())home();toast('Выбрано для турнира: '+picked.length);
     };
     function setMenu(){
         if(!single)return;const select=q('[data-set]'),last=select.value;
@@ -277,7 +322,11 @@ async function openCollection(artists,rare=false,initial=[]) {
     });
     function editTrack(t){
         const owner=persons.find((_,i)=>owns(t,i))?.data||pref;
-        const apply=patch=>{owner.patches[t.id]=patch;rebuild();persist();draw();};
+        const apply=patch=>{
+            owner.patches[t.id]=patch;rebuild();
+            if(!persist())throw Error(q('[data-save-notice]').textContent);
+            draw();
+        };
         const proposal=Account.state()&&recordingId.test(t.id)?patch=>api('/api/catalog/recordings/'+t.id+'/proposals',{patch,artist:t.sourceArtists?.find(id=>recordingId.test(id))}).then(()=>toast('Передано на модерацию')):null;
         editRecording(t,owner.patches[t.id]||{},apply,proposal);
         const box=document.querySelector('dialog.music-edit:last-of-type form');
@@ -301,19 +350,22 @@ async function openCollection(artists,rare=false,initial=[]) {
         controls.onclick=e=>{
             if(e.target.matches('[data-merge]')){const child=controls.querySelector('select').value;if(!child)return;owner.joins[child]=t.id;}
             else if(e.target.matches('[data-split]')){owner.apart=[...new Set([...owner.apart,...trackIds(t)])];for(const k of trackIds(t))delete owner.joins[k];}
-            else return;box.closest('dialog').close();rebuild();persist();draw();
+            else return;
+            rebuild();
+            if(!persist()){box.querySelector('[role=status]').textContent=q('[data-save-notice]').textContent;return;}
+            draw();box.closest('dialog').close();
         };
     }
     q('[data-new]').onclick=()=>{
         if(!single)return toast('Открой коллекцию одного исполнителя.');
         const title=prompt('Название отсутствующей композиции')?.trim();if(!title)return;
         const a=artists[0],t={id:'manual-'+id(),title:title.slice(0,500),artist:a.name,artistIds:[a.id],sourceArtists:[a.id],category:'other',source:'Вручную',date:''};
-        pref.custom[t.id]=t;addRaw(t);select(t,true);rebuild();persist();draw();editTrack(t);
+        pref.custom[t.id]=t;addRaw(t);select(t,true);rebuild();const stored=persist();draw();if(stored)editTrack(t);
     };
     q('[data-online]').onclick=async()=>{
         if(!input.value.trim())return toast('Введи название композиции.');
         const button=q('[data-online]');button.disabled=true;
-        try{for(const a of artists)for(const {source,id} of collectionCatalogs(a)){
+        try{for(const a of artists)for(const {source,id} of collectionCatalogs(a,mode)){
             const params=new URLSearchParams({q:input.value,artist:a.name,key:id,source,external:true});
             try{const data=await catalogPage('/api/catalog/songs?'+params,controller.signal);
                 for(const t of data.tracks)ingest(t,a,id,source);
@@ -334,7 +386,7 @@ async function openCollection(artists,rare=false,initial=[]) {
         if(busy)return;busy=true;done=false;problems.length=0;draw();await capabilitiesReady;
         try{
             for(const a of artists){
-                const services=collectionCatalogs(a);
+                const services=collectionCatalogs(a,mode);
                 if(!services.length)problems.push(a.name+' · нет доступного профиля каталога.');
                 for(const {id,source} of services){
                     let cursor='0',refresh=force,again=false;const visited=new Set();

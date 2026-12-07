@@ -19,8 +19,8 @@ function catalogArtistSource(id) {
     if (recordingId.test(id)) return 'musicbrainz';
     return /^(genius|spotify|yandex)-/.exec(id)?.[1];
 }
-function collectionCatalogs(artist) {
-    const allowed=catalogIds(catalogMode());
+function collectionCatalogs(artist,mode=catalogMode()) {
+    const allowed=catalogIds(mode);
     // Old .catalogs entries were name suggestions. Only independently confirmed IDs qualify.
     const ids=artistIdentities(artist);
     return [...ids].map(id=>({id,source:catalogArtistSource(id)}))

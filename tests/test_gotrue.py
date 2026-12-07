@@ -56,6 +56,22 @@ def test_real_gotrue_pkce_refresh_read_and_logout(monkeypatch):
         assert client.get('/api/account').json()['id']==uid
         assert client.post('/api/account/refresh',headers={'Origin':origin}).status_code==200
         assert client.get('/api/account').json()['id']==uid
+        # After refresh, an AI-enriched builder and its collection must survive a PostgreSQL JSONB round trip.
+        current=client.get('/api/account').json()
+        tracks=[]
+        for i in range(1024):
+            source='MusicBrainz' if i%2==0 else 'Genius'
+            key=f'{source}-{i}'
+            evidence={'axis':'version','value':'original','reason':'Исходная запись','confidence':'medium','url':f'https://example.invalid/{key}'}
+            tracks.append({'id':key,'title':f'Песня {i}','source':source,'artistIds':[source],
+                           'classification':{'version':['original'],'evidence':[evidence]},
+                           'analysis':{'algorithm':'metadata-2','flags':[],'versionEvidence':[evidence]}})
+        data={**current['data'],'tb-builder':{'draft':{'tracks':tracks,'artists':[{'id':k,'name':k} for k in ('MusicBrainz','Genius')],'catalogMode':'all'}},
+              'tb-track-collections':[{'id':key+'|all','selected':[t['id'] for t in tracks if t['source']==key]} for key in ('MusicBrainz','Genius')]}
+        saved=client.put('/api/account',headers={'Origin':origin},json={'account':uid,'revision':current['revision'],'data':data})
+        assert saved.status_code==200
+        restored=client.get('/api/account').json()
+        assert restored['revision']==current['revision']+1 and restored['data']==data
         # Access cookie expired. Logout must also revoke the upstream refresh session.
         client.cookies.delete(accounts.access_cookie)
         result=client.post('/api/account/logout',headers={'Origin':origin,'X-Expected-Account':uid})

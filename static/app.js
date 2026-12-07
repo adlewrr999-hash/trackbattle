@@ -5,7 +5,20 @@ const cat={album:'Альбом',single:'Сингл',ep:'EP',other:'Другие 
 const defaults=()=>({collectionSelection:true,artists:[],tracks:[],slots:16,mode:'equal',quota:16,from:'',to:'',unknown:true,soloOnly:false,adaptive:true,types:['album','single','ep','mixtape','other'],selection:'random',name:'',visibility:'private',minimum:1,excluded:[],loaded:false});
 let draft=defaults(), searchResults=[],searchOffset=0,searchTotal=0,searchTerm='',active=null,score=50,previewFilter='',previewPage=0,poll=null,viewPage='home';
 function get(k,d){try{return JSON.parse(localStorage.getItem(Account.scope(k)))??d}catch{return d}}
-function put(k,v){try{localStorage.setItem(Account.scope(k),JSON.stringify(v));if(Account.tracks(k)) Account.queue();return true}catch{toast('Не удалось сохранить в браузере.');return false}}
+// Commit related browser keys in one event turn. Queue account sync only after all writes succeed.
+function writeLocalBatch(entries) {
+    const changes=entries.map(([key,value])=>[Account.scope(key),JSON.stringify(value)]);
+    if(commitStorage(changes) && entries.some(([key])=>Account.tracks(key)))Account.queue();
+}
+function storageMessage(error) {
+    if(error.name==='QuotaExceededError')return 'Недостаточно места в браузере для сохранения. Уменьши выбор или освободи место и повтори попытку.';
+    if(error.name==='SecurityError')return 'Браузер заблокировал локальное хранилище. Проверь разрешения сайта.';
+    return 'Не удалось сохранить изменения: '+(error.message||String(error));
+}
+function put(key,value){
+    try{writeLocalBatch([[key,value]]);return true;}
+    catch(error){toast(storageMessage(error));return false;}
+}
 let token=get('tb-token','');if(!token){token=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');put('tb-token',token)}
 function toast(s){let t=$('#toast');t.textContent=s;t.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.style.display='none',4500)}
 async function api(url, body, signal) {
@@ -1425,19 +1438,29 @@ function migrateArtistLibrary() {
     put(libraryKey,legacyLibrary(get(legacyLibraryKey,[]),get('tb-saved',[]),draft.artists));
 }
 
-function addTournamentArtists(artists) {
+function prepareTournamentArtists(artists,current,mode) {
+    const lineup=[...current];
     let entries=get(libraryKey,[]);
     let count=0;
     for (const candidate of artists) {
-        const artist=strictProfile(candidate,catalogMode());
+        const artist=strictProfile(candidate,mode);
         if(!artist){toast('У артиста нет профиля в выбранном каталоге.');continue;}
-        if (!validArtist(artist)||draft.artists.some(item=>sameArtist(item,artist))) continue;
+        if (!validArtist(artist)||lineup.some(item=>sameArtist(item,artist))) continue;
         const {verifiedIds,firstAdded,lastAdded,addedCount,releases,checked,...entrant}=artist;
-        draft.artists.push({...entrant,verifiedIds:[...artistIdentities(artist)],quota:16});
+        lineup.push({...entrant,verifiedIds:[...artistIdentities(artist)],quota:16});
         entries=storeArtist(entries,artist,Date.now());
         count++;
     }
-    if (count) {put(libraryKey,entries);saveBuilder();}
+    return {lineup,entries,count};
+}
+function addTournamentArtists(artists) {
+    const {lineup,entries,count}=prepareTournamentArtists(artists,draft.artists,catalogMode());
+    if(count){
+        const next={...draft,artists:lineup};
+        try{writeLocalBatch([[libraryKey,entries],[builderKey,builderSnapshot(next)]]);}
+        catch(error){toast(storageMessage(error));return 0;}
+        draft.artists=lineup;
+    }
     return count;
 }
 
@@ -1840,13 +1863,12 @@ function readBuilder() {
     rotationOrder=saved.rotationOrder==='oldest'?'oldest':'random';
     artistSlots=bracketSizes.includes(saved.artistSlots)?saved.artistSlots:0;
 }
-let lastBuilderState='', sourceDrafts={};
+let sourceDrafts={};
+function builderSnapshot(next=draft,modes=sourceDrafts){
+    return {draft:next,rotationOrder,artistSlots,sourceDrafts:modes};
+}
 function saveBuilder() {
-    if (Account.leaving()) return;
-    const state={draft,rotationOrder,artistSlots,sourceDrafts};
-    const serialized=JSON.stringify(state);
-    if (serialized===lastBuilderState) return;
-    if (put(builderKey,state)) lastBuilderState=serialized;
+    return !Account.leaving() && put(builderKey,builderSnapshot());
 }
 function updateBuilderSummary() {
     const box=$('#builder-summary');
@@ -2167,8 +2189,9 @@ function accountDataUpdated() {
         return;
     }
     if (viewPage==='preview') return;
-    if (document.activeElement?.matches('input,textarea,select')) return;
-    if (viewPage==='settings' || inBuilder()) {
+    const collectionOpen=Boolean(document.querySelector('dialog.music-collection[open]'));
+    if (!collectionOpen && document.activeElement?.matches('input,textarea,select')) return;
+    if (collectionOpen || viewPage==='settings' || inBuilder()) {
         readBuilder();
         refreshArtists();
         uiSettings={...defaultUiSettings,...get('tb-ui-settings',{})};
@@ -2180,6 +2203,11 @@ function accountDataUpdated() {
 
 Account.start({
     notify:toast,
+    syncFeedback:message=>{
+        const feedback=document.querySelector('dialog.music-collection[open] [data-sync-notice]');
+        if(feedback)feedback.textContent=message;
+        else if(message)toast(message);
+    },
     updated:accountDataUpdated,
     activate:()=>{
         token=get('tb-token',token);
