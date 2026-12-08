@@ -42,7 +42,7 @@ def connect():
 
 def catalog_migrations():
     # The standalone catalog shares this schema with PostgreSQL; account migrations are PostgreSQL-only.
-    return [ROOT / 'migrations' / name for name in ('003_music_catalog.sql', '004_ai_lab.sql')]
+    return [ROOT / 'migrations' / name for name in ('003_music_catalog.sql', '004_ai_lab.sql','006_search_links.sql')]
 
 
 def initialize():

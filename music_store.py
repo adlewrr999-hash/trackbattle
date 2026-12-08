@@ -53,7 +53,7 @@ def local_search(kind,query,artist='',limit=40):
 
 
 def search_artists(adapter,q,cursor):
-    query=fold(q) or q.casefold()
+    query=q.strip().casefold()
     with connect() as db:
         old=db.execute('SELECT * FROM music_search_pages WHERE query=? AND cursor=?',(query,cursor)).fetchone()
         if old and old['updated']>time.time()-86400:
@@ -111,6 +111,12 @@ def persist(db,artist,section,tracks):
         old=records.get(key,{})
         record={**old,**{k:v for k,v in track.items() if v not in ('',None,[]) and k not in
                          ('editions','sourceArtists','isGuest','artistName','classification','analysis')}}
+        for field in ('aliases','guestIds','jointLeadIds','jointReleaseOwners','artistIds'):
+            record[field]=list(dict.fromkeys(old.get(field,[])+track.get(field,[])))
+        record['creditNames']={**old.get('creditNames',{}),**track.get('creditNames',{})}
+        record['isCollaboration']=len(set(record['artistIds']))>1
+        record['recordingRelations']=list({(r['id'],r['type']):r for r in
+            old.get('recordingRelations',[])+track.get('recordingRelations',[])}.values())
         record['isrcs']=sorted(set(old.get('isrcs',[])+track.get('isrcs',[])))
         record['releaseIds']=list(dict.fromkeys(old.get('releaseIds',[])+track.get('releaseIds',[])))
         record['classification']=dict(info)
@@ -125,7 +131,7 @@ def persist(db,artist,section,tracks):
     for key,record in records.items():
         name=fold(record['title'])
         previous=old_names.get(key,'')
-        names='|'.join(dict.fromkeys([name,*filter(None,previous.split('|'))]))
+        names='|'.join(dict.fromkeys([name,*map(fold,record.get('aliases',[])),*filter(None,previous.split('|'))]))
         family=fold(record['classification']['baseTitle'])+'|'+','.join(sorted(record.get('artistIds',[])))
         rows.append((key,'musicbrainz',family,dump(record),names))
         if names!=previous:
@@ -145,6 +151,12 @@ def persist(db,artist,section,tracks):
     db.executemany('INSERT INTO music_credits VALUES(?,?,?,?) ON CONFLICT(artist,section,recording) DO UPDATE SET role=excluded.role',
                    [(artist,section,key,dump(role)) for key,role in roles.items()])
 
+    other_credits=[]
+    for record in records.values():
+        for owner in set(record.get('artistIds',[]))-{artist}:
+            info=classify({**record,'sourceArtists':[owner],'isGuest':owner in record.get('guestIds',[])})
+            other_credits.append((owner,'credits',record['id'],dump(info['role'])))
+    db.executemany("INSERT INTO music_credits VALUES(?,?,?,?) ON CONFLICT(artist,section,recording) DO UPDATE SET role=excluded.role",other_credits)
     intelligence.refresh(db,ids)
 
 
@@ -163,7 +175,7 @@ def hydrate(db,tracks):
         t['artistName']=t.get('creditNames',{}).get(owner,t.get('artist',''))
         roles=credits.get((t['id'],owner),set())-{'unknown'}
         if not roles and t.get('creditsKnown',True) and owner and (t.get('artistIds') or [None])[0]==owner:roles.add('primary')
-        f=t['classification']
+        f=t['classification']=intelligence.recording_facets(t)
         f['role']=sorted(roles) or ['unknown']
         t['isGuest']='guest' in roles
         f['evidence']=[e for e in f['evidence'] if e['axis']!='role']+[
@@ -195,7 +207,7 @@ def remember_discovery(items):
 
 
 def snapshot(db,artist,section,after,state):
-    sections=('discography','rare') if section=='discography' else ('rare',)
+    sections=('discography','rare','credits') if section=='discography' else ('rare',)
     marks=','.join('?' for _ in sections)
     rows=db.execute(f"""SELECT data FROM music_recordings WHERE id IN (SELECT DISTINCT recording
         FROM music_credits WHERE artist=? AND recording>? AND section IN ({marks}) ORDER BY recording LIMIT 101)

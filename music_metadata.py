@@ -5,7 +5,7 @@ import unicodedata
 TRANSLIT = dict(zip("абвгдеёжзийклмнопрстуфхцчшщъыьэюя",
                     ("a","b","v","g","d","e","yo","zh","z","i","y","k","l","m","n","o","p","r","s","t","u","f","kh","ts","ch","sh","shch","","y","","e","yu","ya")))
 VERSIONS = {
-    'remix':r'remix|ремикс', 'alternate':r'alternat(?:e|ive)(?: version)?|early version|rough mix|ранний микс|og(?: version)?|альтернатив\w*|ранняя версия',
+    'remix':r'remix(?:es)?|ремикс(?:ы|ов)?', 'alternate':r'alternat(?:e|ive)(?: version)?|early version|rough mix|ранний микс|og(?: version)?|альтернатив\w*|ранняя версия',
     'demo':r'demo|демо\w*|rough demo|черновик', 'instrumental':r'instrumental|инструментал\w*',
     'live':r'live|концерт\w*', 'acoustic':r'acoustic|акустич\w*',
     'snippet':r'snippet|short preview|отрывок|сниппет|снипет', 'extended':r'extended|расширенн\w*',
@@ -48,6 +48,10 @@ def classify(track):
         kinds=ed.get('type','').split(' / ')
         for key,label in TYPES.items():
             if label in kinds:add('type',key,'high','Тип релиза · '+label)
+        if ed.get('status') in ('Cancelled','Withdrawn'):
+            value='unreleased' if ed['status']=='Cancelled' else 'removed'
+            evidence.append({'axis':'status','value':value,'confidence':'low',
+                             'reason':'Статус конкретного издания · '+ed['status'],'url':track.get('url','')})
         if ed.get('status')=='Official':
             add('status','official','high','MusicBrainz · официальный статус релиза')
     for key,pattern in VERSIONS.items():

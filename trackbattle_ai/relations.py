@@ -79,6 +79,20 @@ def update(db, rows):
                             "sources": [a.get("url", ""), b.get("url", "")],
                         }
                     )
+    # Keep source links even when their target arrives on a later page under a different title.
+    db.executemany("INSERT INTO music_version_links VALUES(?,?,?) ON CONFLICT DO NOTHING", [
+        (t["id"],edge["id"],edge["type"]) for group in by_family.values() for t in group
+        for edge in t.get("recordingRelations",[]) if edge["id"]!=t["id"]
+    ])
+    marks = ",".join("?" for _ in ids)
+    linked = db.execute(f"""SELECT v.recording,v.target,v.kind FROM music_version_links v
+        JOIN music_recordings r ON r.id=v.target WHERE v.recording IN ({marks}) OR v.target IN ({marks})""",
+        (*ids,*ids)).fetchall()
+    for edge in linked:
+        a,b = sorted((edge["recording"], edge["target"]))
+        pairs[a,b,"mb:"+edge["kind"]] = packed({
+            "reason":"Связь записей в MusicBrainz · "+edge["kind"], "confidence":"source",
+            "sources":["https://musicbrainz.org/recording/"+k for k in (a,b)]})
     db.executemany(
         "INSERT INTO ai_relations VALUES(?,?,?,?,'pending') ON CONFLICT DO NOTHING",
         [(*key, value) for key, value in pairs.items()],

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import math
+import re
 from collections import Counter
 
 from music_metadata import QUALIFIER, STATUSES, TYPES, VERSIONS, fold, classify
@@ -136,6 +137,8 @@ def analyze(track, model=None):
         "unreleased",
         "exclusive",
     }
+    if not track.get("isCollaboration") and re.search(r"\b(feat(?:uring)?|ft)\.?(?=\s)", track["title"], re.I):
+        flags.append("Возможное гостевое участие без структурированного кредита")
     if rare:
         flags.append("Редкая категория")
     if f["status"] == ["unconfirmed"]:

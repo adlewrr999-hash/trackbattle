@@ -107,7 +107,7 @@ async function catalogPage(path,signal) {
             await new Promise(resolve=>setTimeout(resolve,retry*1000));signal.throwIfAborted();continue;
         }
         const detail=await response.json().catch(()=>({}));
-        throw Error(detail.detail||'Каталог временно недоступен.');
+        throw Object.assign(Error(detail.detail||'Каталог временно недоступен.'),{status:response.status});
     }
 }
 

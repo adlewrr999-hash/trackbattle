@@ -99,6 +99,10 @@ def overview(
             "total": total,
             "analyzed": analyzed,
             "labels": states,
+            "coverage": dict(db.execute("""SELECT COUNT(*) AS started,
+                COUNT(CASE WHEN cursor='' AND completed>0 THEN 1 END) AS completed,
+                COUNT(CASE WHEN cursor<>'' THEN 1 END) AS interrupted
+                FROM music_runs WHERE section='discography'""").fetchone()),
             "queue": queue,
             "more": len(rows) > 25,
             "models": models,

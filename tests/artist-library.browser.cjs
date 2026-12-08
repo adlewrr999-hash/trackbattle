@@ -60,6 +60,7 @@ const secondCatalogId = '12345678-1234-1234-1234-123456789013';
         await page.locator('.library-undo').first().waitFor();
         assert.equal(await page.locator('[data-library-card]').count(),2);
         await page.getByRole('button',{name:'Отменить',exact:true}).click();
+        await page.locator('[data-library-card]').nth(2).waitFor();
         assert.equal(await page.locator('[data-library-card]').count(),3);
         await page.locator('#library-select').click();
         await page.locator('[data-library-card]').first().click();

@@ -82,6 +82,8 @@ def test_graph_cache_search_and_manual_override(local):
     result = music_sources.songs(
         "Test fixture демо", artist="", key="", source="musicbrainz", external=False
     )
+    assert result["tracks"]==[] and len(result["artists"])==2
+    result = music_sources.songs("Test fixture демо",artist="",key="artist-id",source="musicbrainz",external=False)
     assert [t["id"] for t in result["tracks"]] == [rows[1]["id"]]
     assert rows[1]["analysis"]["state"] == "unknown"
     assert classify({"title": "Song", "evidence": "not a remix", "source": "Genius"})[
@@ -287,3 +289,19 @@ def test_genres_need_explicit_source_tags():
     assert hints(["trap rap", "drill", "unclassified"]) == [
         {"genre": "Хип-хоп", "tags": ["trap rap", "drill"], "source": "MusicBrainz"}
     ]
+
+
+def test_different_titles_link_on_late_arrival_and_secondary_credit_is_searchable(local):
+    first,second=recording("Original"),recording("New name")
+    first['recordingRelations']=[{'id':second['id'],'type':'remix'}]
+    first.update(artistIds=['artist-id','guest'],sourceArtists=['artist-id'],isCollaboration=True,
+                 guestIds=['guest'],creditNames={'artist-id':'A','guest':'B'})
+    first['classification']=classify(first)
+    music_store.remember_discovery([first])
+    music_store.remember_discovery([second])
+    with storage.connect() as db:
+        edge=db.execute('SELECT * FROM ai_relations').fetchone()
+        assert {edge['left_id'],edge['right_id']}=={first['id'],second['id']}
+        assert edge['kind']=='mb:remix' and edge['decision']=='pending'
+    found=music_sources.discovery('B guest appearances','musicbrainz','guest','local','0',False,'')
+    assert [t['id'] for t in found['tracks']]==[first['id']]

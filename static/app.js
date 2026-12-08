@@ -94,12 +94,12 @@ function home() {
     <div class="dashboard-feature ${draft.artists.length?'has-artists':''}">${hero()}</div>
     <div class="layout dashboard-layout"><div><section class="panel search-panel"><div class="section-top"><h2>Исполнители</h2><span class="chip">${draft.artists.length} выбрано</span>
     <button id="clear-artists" ${draft.artists.length?'':'disabled'}>Очистить</button></div>
-    <label class="field">Музыкальный каталог<select id="catalog-mode">${catalogOptions(catalogMode())}</select></label><div class="artist-search-bar"><form id="search-form" class="search"><input id="search" type="search" aria-label="Поиск исполнителя" placeholder="Поиск исполнителя…" value="${esc(searchTerm)}" required><button>Найти</button></form>
+    <label class="field">Музыкальный каталог<select id="catalog-mode">${catalogOptions(catalogMode())}</select></label><div class="artist-search-bar"><form id="search-form" class="search"><input id="search" type="search" maxlength="150" aria-label="Поиск музыки" placeholder="Исполнитель, трек или, например, SALUKI фиты" value="${esc(searchTerm)}" required><button>Найти</button></form>
     <details id="artist-history" ${quickHistory.open?'open':''}><summary><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg> История исполнителей</summary>
       <div class="artist-history-popover"><input id="artist-history-search" type="search" aria-label="Поиск по истории исполнителей" placeholder="Найти сохранённого исполнителя" value="${esc(quickHistory.query)}">
       <select id="artist-history-sort" aria-label="Сортировка истории исполнителей">${previewOptions(libraryOrders,quickHistory.sort)}</select>
-      <div id="artist-history-list"></div></div></details></div><div id="results">${resultsHtml()}</div><details class="song-search"><summary>Поиск композиций</summary><form id="song-search"><input name="title" placeholder="Название композиции" required maxlength="150"><input name="artist" placeholder="Исполнитель (необязательно)" maxlength="150"><button>Найти трек</button></form><div data-song-results role="status"></div></details>
-    <p class="muted search-empty" ${searchResults.length?'hidden':''}>Ищи по имени. Для импорта ссылки используй отдельное поле ниже.</p><div class="search-panel-tools"><form id="artist-link-import" class="search collection-import"><input name="url" type="url" aria-label="Ссылка на артиста или коллекцию" placeholder="Ссылка Яндекс Музыки или Spotify" required value="${esc(importUrl)}"><button>Импортировать</button>${importNeedsName?'<input name="artist-name" aria-label="Имя артиста" placeholder="Имя артиста, например mightymason" maxlength="150" required>':''}</form><p id="import-status" class="muted" role="status">${esc(importStatus)}</p><div class="actions artist-tools"><button id="manual-artist">+ Добавить вручную</button></div></div></section>
+      <div id="artist-history-list"></div></div></details></div><div id="results">${resultsHtml()}</div><div id="music-discovery"></div>
+    <p class="muted search-empty" ${searchResults.length?'hidden':''}>Введи название композиции или имя исполнителя.</p><div class="search-panel-tools"><form id="artist-link-import" class="search collection-import"><input name="url" type="url" aria-label="Ссылка на артиста или коллекцию" placeholder="Ссылка Яндекс Музыки или Spotify" required value="${esc(importUrl)}"><button>Импортировать</button>${importNeedsName?'<input name="artist-name" aria-label="Имя артиста" placeholder="Имя артиста, например mightymason" maxlength="150" required>':''}</form><p id="import-status" class="muted" role="status">${esc(importStatus)}</p><div class="actions artist-tools"><button id="manual-artist">+ Добавить вручную</button></div></div></section>
     <section class="panel lineup-panel"><div class="section-top"><h2>Участники</h2><span class="chip">${draft.artists.length} выбрано</span></div><div class="artists-grid">${draft.artists.length?draft.artists.map((a,i)=>`<div class="artist">${artistAvatar(a)}<div class="grow"><button class="artist-name" data-collection="${i}">${esc(a.name)}</button><small>${sourceBadges(a)} ${esc(a.detail||a.source||'Пользовательский артист')}${a.yandexUrl?` · <a href="${esc(a.yandexUrl)}" rel="noopener noreferrer" target="_blank">Яндекс Музыка ↗</a>`:''}${a.spotifyUrl?` · <a href="${esc(a.spotifyUrl)}" rel="noopener noreferrer" target="_blank">Spotify ↗</a>`:''}</small></div><button data-collection="${i}" aria-label="Открыть коллекцию ${esc(a.name)}">Дискография</button><button data-delartist="${i}" aria-label="Удалить">×</button></div>${draft.mode==='individual'?`<div class="artist-settings"><input type="number" min="1" max="1024" aria-label="Квота" placeholder="Треков" data-aquota="${i}" value="${a.quota||16}"><input type="number" aria-label="От года" placeholder="От года" data-afrom="${i}" value="${esc(a.from||'')}"><input type="number" aria-label="До года" placeholder="До года" data-ato="${i}" value="${esc(a.to||'')}"></div>`:''}`).join(''):'<div class="empty">Добавь первого исполнителя</div>'}</div></section><section class="panel catalog-panel"><div class="section-top"><h2>Дискографии</h2><span class="chip">${draft.tracks.length} записей</span></div><p class="muted">Загрузи треки выбранных артистов или добавь свои.</p><div class="actions"><button id="load" ${!draft.artists.length?'disabled':''}>Загрузить дискографии</button><button id="archive" ${!draft.artists.length?'disabled':''}>Поиск редких записей</button><button id="custom">+ Свой трек</button></div><div id="load-status" class="notice" role="status" ${catalogStatus?'':'hidden'}>${esc(catalogStatus)}</div></section></div><section class="panel sticky"><h2>Настройки турнира</h2><div class="field"><label>Название турнира</label><input id="name" placeholder="Мой музыкальный турнир" value="${esc(draft.name)}"></div><div ${artistCup?'hidden':''}><div class="field"><label>Размер сетки</label><div class="slots">${bracketSizes.map(n=>`<button data-slot="${n}" class="${draft.slots===n?'on':''}">${n}</button>`).join('')}</div></div><div class="field"><label>Количество треков</label><select id="mode">${[['all','Вся доступная дискография'],['equal','Поровну по исполнителям'],['fixed','Одинаковая квота'],['individual','Индивидуальные квоты']].map(([v,l])=>`<option value="${v}" ${draft.mode===v?'selected':''}>${l}</option>`).join('')}</select>${draft.mode==='fixed'?`<input style="margin-top:7px" id="quota" type="number" min="1" max="1024" value="${draft.quota}">`:''}</div><details><summary>Расширенные настройки</summary><div class="field"><label>Отбор при избытке</label><select id="selection">${[['random','Случайный'],['new','Сначала новые'],['old','Сначала старые'],['album','Равномерно по релизам'],['manual','Вручную в предпросмотре']].map(([v,l])=>`<option value="${v}" ${draft.selection===v?'selected':''}>${l}</option>`).join('')}</select></div></details></div>
     ${artistCup?`<div class="field"><label for="artist-slots">Размер сетки</label>
     <select id="artist-slots"><option value="0" ${artistSlots===0?'selected':''}>Авто</option>
@@ -130,33 +130,36 @@ const capabilitiesReady=offline?Promise.resolve():api('/api/catalog/sources').th
 }).catch(()=>{});
 let searchRequest, rawResults=[], discovered=[], searchNotice='', searchCursors={};
 async function doSearch(append=false) {
-    const term=$('#search').value.trim();
+    const query=$('#search').value.trim();
+    let term=query;
     if (!term) return;
-    if (term!==searchTerm) append=false;
+    if (query!==searchTerm) append=false;
     searchRequest?.abort();
     const request=new AbortController();
     searchRequest=request;
-    searchTerm=term;
+    searchTerm=query;
     if(!append){rawResults=[];discovered=[];searchCursors={};searchOffset=0;}
     $('#results').textContent='Ищу исполнителей…';
     await capabilitiesReady;
+    let parsed=append && musicSearch?.parsed || {text:query,filters:{}};
+    if(!append){resetMusicSearch();}
     if(!append && /\s/.test(term)){
         try {
-            const parsed=await catalogPage('/api/catalog/query-intent?q='+encodeURIComponent(term),request.signal);
-            if(request.signal.aborted || !inBuilder() || $('#search')?.value.trim()!==term)return;
-            if(parsed.filters && Object.keys(parsed.filters).length){
-                const songs=$('#song-search');songs.closest('details').open=true;songs.elements.title.value=term;
-                songs.elements.artist.value='';$('#results').textContent='Результаты в разделе «Поиск композиций».';songs.requestSubmit();return;
-            }
+            const answer=await catalogPage('/api/catalog/query-intent?q='+encodeURIComponent(query),request.signal);
+            if(request.signal.aborted || !inBuilder())return;
+            if(answer.text)parsed=answer;
         } catch {if(request.signal.aborted)return;}
     }
+    term=parsed.text;
+    if(!append)beginMusicSearch(query,parsed,request);
     const services=catalogIds(catalogMode()).filter(k=>!append || searchCursors[k]);
     if(!append && services.includes('musicbrainz')){
         try {
             const cached=await catalogPage('/api/catalog/local/artists?q='+encodeURIComponent(term),request.signal);
-            if(request.signal.aborted || !inBuilder() || $('#search')?.value.trim()!==term)return;
+            if(request.signal.aborted || !inBuilder() || $('#search')?.value.trim()!==query)return;
             if(cached.local && cached.artists.length){
                 rawResults=cached.artists;discovered=ArtistIdentity.resolve(rawResults,matchDecisions()).result;
+                if(currentSearch(musicSearch))musicSearch.profiles=discovered.filter(a=>[a.name,...(a.aliases||[])].some(n=>musicFold(n)===musicFold(term)));
                 searchNotice='Ищу дополнительные профили в каталогах…';applySearchPage(0);
             }
         } catch {if(request.signal.aborted)return;}
@@ -167,7 +170,7 @@ async function doSearch(append=false) {
             return {key,...data};
         }catch(error){return {key,artists:[],error:error.message};}
     }));
-    if(request.signal.aborted || !inBuilder() || $('#search')?.value.trim()!==term)return;
+    if(request.signal.aborted || !inBuilder() || $('#search')?.value.trim()!==query)return;
     const previousCount=discovered.length;
     const previous=new Set(rawResults.map(a=>a.id));
     const incoming=[];
@@ -182,9 +185,10 @@ async function doSearch(append=false) {
     rawResults.push(...incoming);
     if(['all','extended'].includes(catalogMode()))discovered=await resolveArtistRows(rawResults,request.signal);
     else discovered=rawResults.slice();
-    if(request.signal.aborted || !inBuilder() || $('#search')?.value.trim()!==term)return;
+    if(request.signal.aborted || !inBuilder() || $('#search')?.value.trim()!==query)return;
     searchNotice=pages.filter(p=>p.error||p.warning).map(p=>catalogServices[p.key].name+' · '+(p.error||p.warning)).join(' ');
     if(!discovered.length && !searchNotice)searchNotice='Исполнителей по запросу нет.';
+    if(!append)resolveMusicSearch(discovered);
     applySearchPage(append && incoming.length ? 25*Math.floor(Math.min(previousCount,Math.max(0,discovered.length-1))/25) : searchOffset);
 }
 function applySearchPage(offset) {
@@ -269,7 +273,7 @@ async function importCollection(event) {
 
 function bindHome(){
 bindArtistHistory();
-bindSongSearch();
+drawMusicSearch();
 app.querySelectorAll('[data-search-collection]').forEach(b=>b.onclick=()=>openCollection([searchResults[+b.dataset.searchCollection]]));
 $('#catalog-mode').onchange=e=>{
     const mode=e.target.value;
@@ -277,7 +281,7 @@ $('#catalog-mode').onchange=e=>{
     sourceDrafts[catalogMode()]=draft;
     draft=sourceDrafts[mode]||{...defaults(),catalogMode:mode};
     delete sourceDrafts[mode];draft.catalogMode=mode;
-    searchRequest?.abort();searchTerm='';discovered=[];searchResults=[];home();
+    searchRequest?.abort();resetMusicSearch();searchTerm='';discovered=[];searchResults=[];home();
 };
 app.querySelectorAll('[data-collection]').forEach(b=>b.onclick=()=>openCollection([draft.artists[+b.dataset.collection]]));
 $('#focus-artist').onclick=()=>$('#search').focus();

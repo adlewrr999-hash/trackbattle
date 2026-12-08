@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
@@ -13,7 +14,7 @@ from storage import connect
 from catalog import mb, recording
 import genius_catalog
 import music_store
-from trackbattle_ai.search import intent
+from trackbattle_ai.search import intent, match_grade, rank
 from trackbattle_ai.genres import hints
 from trackbattle_ai.classifier import analyze, RULES
 from music_metadata import classify
@@ -72,7 +73,7 @@ class MusicBrainzSource:
             rows, total = data.get('recordings',[]), data.get('count',0)
             tracks = [recording(row,key) | {'confidence':'Кандидат по названию или комментарию'} for row in rows]
         elif phase=='recordings':
-            data = mb('recording', {'artist':key,'inc':'artist-credits isrcs','offset':offset,'limit':100})
+            data = mb('recording', {'artist':key,'inc':'artist-credits isrcs recording-rels aliases','offset':offset,'limit':100})
             rows, total = data.get('recordings',[]), data.get('recording-count',0)
             tracks = [recording(row,key) for row in rows]
         else:
@@ -83,7 +84,10 @@ class MusicBrainzSource:
                 for medium in release.get('media',[]):
                     for entry in medium.get('tracks',[]):
                         rec = entry.get('recording') or {}
-                        credit = entry.get('artist-credit') or rec.get('artist-credit',[])
+                        credit = rec.get('artist-credit',[])
+                        entry_credit = entry.get('artist-credit') or []
+                        if key in credits(entry_credit) and (len(entry_credit)>=len(credit) or key not in credits(credit)):
+                            credit = entry_credit
                         if not rec.get('id') or key not in credits(credit):
                             continue
                         value = recording({**rec,'artist-credit':credit,'releases':[release]},key)
@@ -169,8 +173,22 @@ def find(source:str, q:str=Query(min_length=1,max_length=150), cursor:str=Query(
     if not q.strip():
         raise HTTPException(422,'Введи имя артиста.')
     adapter=source_for(source)
-    if source!='musicbrainz':return adapter.search(q.strip(),cursor)
-    results=music_store.search_artists(adapter,q.strip(),cursor)
+    query=q.strip()
+    lookup=(lambda text,page: music_store.search_artists(adapter,text,page)) if source=='musicbrainz' else adapter.search
+    latin=music_store.fold(query)
+    if cursor.startswith('latin:'):
+        results=lookup(latin,cursor[6:])
+        if results.get('next'):results={**results,'next':'latin:'+results['next']}
+    else:
+        results=lookup(query,cursor)
+        if cursor=='0' and re.search('[а-яё]',query,re.I) and latin and not any(
+                latin in [music_store.fold(n) for n in [a['name'],*a.get('aliases',[])]] for a in results['artists']):
+            try:extra=lookup(latin,'0')
+            except HTTPException as error:results={**results,'warning':str(error.detail)}
+            else:
+                if extra['artists']:
+                    results={**results,'artists':list({a['id']:a for a in results['artists']+extra['artists']}.values()),
+                             'next':results.get('next') or ('latin:'+extra['next'] if extra.get('next') else None)}
     for a in results['artists']:
         if a.get('genres'):a['genreHints']=hints(a['genres'])
     return results
@@ -223,60 +241,129 @@ def matches_filters(track,filters):
     return all(set(values)<=set(track['classification'].get(axis,[])) for axis,values in filters.items())
 
 
+def literal(term):
+    return '"' + term.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def search_page(source, key, parsed, title, cursor):
+    """One bounded search page. Sparse/unrelated hits count as checked, never as matches."""
+    if source=='genius':
+        page=cursor_number(cursor) or 1
+        data=genius_catalog.genius('/search',q=title or parsed['text'],page=page,per_page=20)
+        hits=data.get('hits',[])
+        items=[track for hit in hits if (track:=genius_catalog.song_record(hit.get('result',{}),key))]
+        more=data.get('next_page',page+1 if len(hits)>=20 else None)
+        return {'tracks':items,'checked':len(hits),'next':str(more) if isinstance(more,int) and more>page else None}
+    offset=cursor_number(cursor)
+    terms=['arid:'+key] if key else []
+    if title:
+        terms.append('recording:'+literal(title))
+    elif not key:
+        terms.append('recording:'+literal(parsed['text']))
+    else:
+        vocabulary={'alternate':'alternate alternative OG early','unreleased':'unreleased leak leaked',
+                    'removed':'removed deleted','lost':'lost','exclusive':'exclusive',
+                    'demo':'demo rough','remix':'remix','snippet':'snippet preview',
+                    'remaster':'remaster remastered'}
+        for axis in ('version','status'):
+            for value in parsed['filters'].get(axis,[]):
+                tokens=' OR '.join(literal(w) for w in vocabulary.get(value,value).split())
+                terms.append(f'(recording:({tokens}) OR comment:({tokens}))')
+    params={'query':' AND '.join(terms),'offset':offset,'limit':100}
+    try:
+        data=mb('recording',params)
+    except HTTPException as error:
+        if error.status_code!=503 or (error.headers or {}).get('Retry-After','0') not in ('0','1','2','3'):
+            raise
+        data=mb('recording',{**params,'limit':25})
+    rows=data.get('recordings',[])
+    if not rows and offset < data.get('count',0):
+        raise HTTPException(503,'MusicBrainz вернул пустую страницу до конца выдачи.')
+    items=[]
+    for row in rows:
+        ids=[a for a in credits(row.get('artist-credit',[])) if a]
+        if ids and (not key or key in ids):
+            items.append(recording(row,key or ids[0]))
+    end=offset+len(rows)
+    return {'tracks':items,'checked':len(rows),'next':str(end) if end<data.get('count',0) else None}
+
+
+@router.get('/discovery')
+def discovery(q:str=Query(min_length=1,max_length=150),source:str='musicbrainz',
+              key:str=Query('',max_length=100),stage:Literal['local','quick','deep','credits']='local',
+              cursor:str=Query('0',max_length=110),refresh:bool=False,title:str=Query('',max_length=150),
+              collaboration:Literal['','all','joint','withGuests','guest','jointRelease']=''):
+    adapter=source_for(source)
+    if source=='musicbrainz' and key and stage!='local':
+        try:key=str(UUID(key))
+        except ValueError:raise HTTPException(422,'Некорректный ID исполнителя.')
+    if source=='genius' and key and not re.fullmatch(r'genius-[0-9]{1,14}',key):
+        raise HTTPException(422,'Некорректный ID Genius.')
+    parsed=intent(q)
+    if collaboration:
+        parsed['filters'].pop('role',None)
+        if collaboration!='all':parsed['filters']['role']=[collaboration]
+    if stage=='local' and source=='musicbrainz' and key:
+        # Page by recording ID, including old rows and moderator overrides, before filtering.
+        after='' if cursor=='0' else cursor
+        with connect() as db:
+            rows=db.execute("""SELECT data FROM music_recordings WHERE id IN (SELECT recording
+                FROM music_credits WHERE artist=? AND recording>?) ORDER BY id LIMIT 101""",(key,after)).fetchall()
+            items=[json.loads(r['data']) for r in rows[:100]]
+            for t in items:t['sourceArtists']=[key]
+            music_store.hydrate(db,items)
+        result={'tracks':items,'next':items[-1]['id'] if len(rows)>100 else None}
+    elif stage=='local':
+        result={'tracks':music_store.local_search('track',title or parsed['text']) if source=='musicbrainz' else [],'next':None}
+    elif stage=='quick':
+        result=search_page(source,key,parsed,title or parsed.get('title',''),cursor)
+        if source=='musicbrainz':
+            for t in result['tracks']:t['classification']=classify(t)
+            music_store.remember_discovery(result['tracks'])
+    elif not key:
+        raise HTTPException(422,'Выбери профиль для загрузки дискографии.')
+    elif stage=='credits':
+        if source!='genius':raise HTTPException(422,'Дополнительный поиск по псевдонимам доступен для Genius.')
+        result=genius_catalog.credit_search(int(key[7:]),cursor)
+    elif source=='genius':
+        result=genius_catalog.discovery_page(int(key[7:]),cursor)
+    else:
+        result=music_store.collection(adapter,key,cursor,False,refresh)
+    matches=[]
+    for t in result['tracks']:
+        if 'classification' not in t:t['classification']=classify(t)
+        if 'analysis' not in t:t['analysis']={**analyze(t),'algorithm':RULES,'analyzed':int(time.time())}
+        grade=match_grade(t,parsed)
+        if grade:
+            names=[t['title'],*t.get('aliases',[])]
+            relevance=rank(music_store.fold(title or parsed.get('title') or parsed['text']),
+                           [music_store.fold(n) for n in names]) if not key or title or parsed.get('title') else 1
+            matches.append({**t,'matchGrade':grade,'matchScore':round(relevance,3)})
+    return {**result,'checked':result.get('checked',len(result['tracks'])),'tracks':matches,'filters':parsed['filters']}
+
+
 @router.get('/songs')
 def songs(q:str=Query(min_length=1,max_length=150),artist:str=Query('',max_length=150),
-          key:str=Query('',max_length=100),source:str='musicbrainz',external:bool=False):
-    source_for(source)
+          key:str=Query('',max_length=100),source:str='musicbrainz',external:bool=False,cursor:str='0'):
+    """Compatibility entry point for title lookup within an open discography."""
     parsed=intent(q)
-    filters=parsed['filters']
-    artist_query=bool(filters and not artist and not key)
-    if artist_query:artist=parsed['text']
-    if filters:q='' if artist_query else parsed['text']
-    local=[]
-    if source=='musicbrainz' and artist_query:
-        for a in music_store.local_search('artist',artist,limit=3):
-            local.extend(music_store.artist_matches(a['id'],filters))
-    elif source=='musicbrainz':
-        local=music_store.local_search('track',q,key)
-        if artist and not key:local=[t for t in local if music_store.fold(artist) in music_store.fold(t['artist'])]
-    local=[t for t in local if matches_filters(t,filters)]
-    if not external:return {'tracks':local,'filters':filters}
-    if source=='musicbrainz':
-        def literal(s):
-            return '"'+s.replace('\\','\\\\').replace('"','\\"')+'"'
-        parts=['recording:'+literal(q)] if q else []
-        if artist_query and ('version' in filters or 'status' in filters):
-            markers={'alternate':'alternate OR alternative OR OG','unreleased':'unreleased OR leaked','remaster':'remaster OR remastered'}
-            value=next(iter(filters.get('version') or filters['status']))
-            words=markers.get(value,value)
-            parts.append(f'(recording:({words}) OR comment:({words}))')
-        term=' AND '.join(parts)
-        if key:
-            try: term=' AND '.join(filter(None,[term,'arid:'+str(UUID(key))]))
-            except ValueError:raise HTTPException(422,'Некорректный ID исполнителя.')
-        elif artist:term=' AND '.join(filter(None,[term,'artist:'+literal(artist)]))
-        data=mb('recording',{'query':term,'limit':35})
-        items=[recording(r,key or credits(r.get('artist-credit',[]))[0]) for r in data.get('recordings',[])
-               if credits(r.get('artist-credit',[])) and (not key or key in credits(r['artist-credit']))]
-    elif source=='genius':
-        hits=genius_catalog.genius('/search',q=(artist+' '+q).strip()).get('hits',[])
-        items=[]
-        for hit in hits:
-            s=hit.get('result',{})
-            if not s.get('primary_artist') or not s.get('title'):continue
-            owners=[s['primary_artist'],*s.get('featured_artists',[])]
-            ids=['genius-'+str(a['id']) for a in owners]
-            if key and key not in ids:continue
-            if artist and not key and not any(music_store.fold(artist) in music_store.fold(a['name']) for a in owners):continue
-            items.append({'id':'genius-song-'+str(s['id']),'title':s['title'],'artist':s.get('artist_names') or owners[0]['name'],
-                          'artistIds':ids,'sourceArtists':[key or ids[0]],'artistName':next((a['name'] for a,i in zip(owners,ids) if i==key),owners[0]['name']),
-                          'source':'Genius','url':s.get('url',''),'catalogProvider':'genius','category':'other',
-                          'isGuest':bool(key and ids[0]!=key),'isCollaboration':len(ids)>1,'coverUrl':s.get('song_art_image_thumbnail_url','')})
-    else:raise HTTPException(503,'Поиск записей недоступен.')
-    for t in items:t['classification']=classify(t)
-    if items and source=='musicbrainz':music_store.remember_discovery(items)
-    return {'tracks':list({t['id']:t for t in local+items if matches_filters(t,filters)}.values()),'filters':filters}
-
+    source_for(source)
+    if parsed['filters'] and not key and not artist:
+        profiles = music_store.local_search('artist',parsed['text']) if source=='musicbrainz' else []
+        if not profiles and external:
+            profiles=source_for(source).search(parsed['text'],'0')['artists']
+        exact=[a for a in profiles if any(music_store.fold(n)==music_store.fold(parsed['text'])
+               for n in [a['name'],*a.get('aliases',[])])]
+        if len(exact)!=1:return {'tracks':[],'filters':parsed['filters'],'artists':profiles,'next':None}
+        key=exact[0]['id']
+    if not external and source=='musicbrainz' and key and not parsed['filters']:
+        return {'tracks':music_store.local_search('track',parsed['text'],key),'filters':{},'next':None}
+    result=discovery(q,source,key,'quick' if external else 'local',cursor,False,
+                     parsed['text'] if not parsed['filters'] else '')
+    if artist and not key:
+        result['tracks']=[t for t in result['tracks'] if any(music_store.fold(n)==music_store.fold(artist)
+                          for n in t.get('creditNames',{}).values())]
+    return result
 
 
 class Correction(BaseModel):

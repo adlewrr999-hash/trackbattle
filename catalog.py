@@ -164,6 +164,23 @@ def recording(record, artist_id):
                          "guest":bool(credits and item.get("artist-credit") and artist_id in artist_ids[1:] and artist_id not in
                                       [c.get("artist",{}).get("id") for c in item["artist-credit"]]),
                          "reissue":bool(re.search(r"\b(deluxe|reissue|remaster(?:ed)?|anniversary edition)\b",title,re.I))})
+    # A second credit joined by "&" is not necessarily a guest. Read the actual join phrase.
+    guests = []
+    featured = False
+    for i, credit in enumerate(credits):
+        if i and re.search(r"\b(?:feat(?:uring)?|ft)\.?(?:\s|$)", credits[i-1].get("joinphrase",""), re.I):
+            featured = True
+        if featured and credit.get("artist",{}).get("id"):
+            guests.append(credit["artist"]["id"])
+    leads = [key for key in artist_ids if key not in guests]
+    joint_owners = set()
+    for edition in releases:
+        owners = {c['artist']['id'] for c in edition.get('artist-credit',[]) if c.get('artist',{}).get('id')}
+        if len(owners)>1:
+            joint_owners.update(owners)
+    relations = [{"id":r["recording"]["id"],"type":r["type"]} for r in record.get("relations",[])
+                 if r.get("recording",{}).get("id") and r.get("type") in
+                 {"remix","remaster","edit","other version","instrumental","karaoke","medley","compilation"}]
     return {
         "id": record["id"],
         "title": record["title"],
@@ -172,7 +189,9 @@ def recording(record, artist_id):
         "creditNames":{c["artist"]["id"]:c["artist"]["name"] for c in credits if c.get("artist",{}).get("id") and c["artist"].get("name")},
         "artistName":next((c.get("artist",{}).get("name","") for c in credits if c.get("artist",{}).get("id")==artist_id),artist),
         "sourceArtists": [artist_id], "editions":editions, "catalogProvider":"musicbrainz",
-        "isGuest": any(e["guest"] for e in editions), "isCollaboration":len(set(artist_ids))>1,
+        "aliases":[a["name"] for a in record.get("aliases",[]) if a.get("name")],
+        "recordingRelations":relations,"guestIds":guests,"jointLeadIds":leads,"jointReleaseOwners":sorted(joint_owners),
+        "isGuest": artist_id in guests, "isCollaboration":len(set(artist_ids))>1,
         "date": record.get("first-release-date") or release.get("date") or "",
         "album": release.get("title", ""),
         "category": category,

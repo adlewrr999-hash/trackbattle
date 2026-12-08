@@ -372,15 +372,35 @@ async function openCollection(artists,rare=false,initial=[]) {
         const a=artists[0],t={id:'manual-'+id(),title:title.slice(0,500),artist:a.name,artistIds:[a.id],sourceArtists:[a.id],category:'other',source:'Вручную',date:''};
         pref.custom[t.id]=t;addRaw(t);select(t,true);rebuild();const stored=await persist();draw();if(stored)editTrack(t);
     };
-    q('[data-online]').onclick=async()=>{
-        if(!input.value.trim())return toast('Введи название композиции.');
-        const button=q('[data-online]');button.disabled=true;
-        try{for(const a of artists)for(const {source,id} of collectionCatalogs(a,mode)){
-            const params=new URLSearchParams({q:input.value,artist:a.name,key:id,source,external:true});
-            try{const data=await catalogPage('/api/catalog/songs?'+params,controller.signal);
-                for(const t of data.tracks)ingest(t,a,id,source);
-            }catch(err){if(!controller.signal.aborted)problems.push(err.message);}
-        }rebuild();draw();}finally{button.disabled=false;}
+    const onlineCursors=new Map(), onlineButton=q('[data-online]');
+    let onlineQuery='';
+    const updateOnline=()=>{
+        const same=onlineQuery===input.value.trim() && onlineCursors.size>0;
+        const more=[...onlineCursors.values()].some(cursor=>cursor!==null);
+        onlineButton.textContent=same?(more?'Ещё записи из каталогов':'Все страницы проверены'):'Искать трек в каталогах';
+        onlineButton.disabled=same&&!more;
+    };
+    input.addEventListener('input',updateOnline);
+    onlineButton.onclick=async()=>{
+        const term=input.value.trim();
+        if(!term)return toast('Введи название композиции.');
+        if(term!==onlineQuery){onlineCursors.clear();onlineQuery=term;}
+        onlineButton.disabled=true;input.readOnly=true;
+        try{
+            for(const a of artists)for(const {source,id} of collectionCatalogs(a,mode)){
+                if(controller.signal.aborted)return;
+                if(onlineCursors.get(id)===null)continue;
+                const cursor=onlineCursors.get(id)||'0';
+                const params=new URLSearchParams({q:term,artist:a.name,key:id,source,external:true,cursor});
+                try{
+                    const data=await catalogPage('/api/catalog/songs?'+params,controller.signal);
+                    for(const t of data.tracks)ingest(t,a,id,source);
+                    onlineCursors.set(id,data.next??null);rebuild();draw();
+                }catch(err){
+                    if(!controller.signal.aborted){onlineCursors.set(id,cursor);problems.push(err.message);draw();}
+                }
+            }
+        }finally{input.readOnly=false;updateOnline();}
     };
     function ingest(t,a,id,source){
         const origin=ArtistIdentity.parts(a).find(p=>p.id===id), combined=['all','extended'].includes(mode);
@@ -428,34 +448,4 @@ function validCollection(r){
         Object.values(r.sets).every(s=>typeof s?.name==='string'&&Array.isArray(s.ids)&&s.ids.every(v=>typeof v==='string')) &&
         Object.values(r.custom).every(t=>typeof t?.id==='string'&&typeof t.title==='string'&&Array.isArray(t.artistIds)) &&
         Object.values(r.patches).every(p=>object(p)&&Object.entries(p).every(([k,v])=>['url','title'].includes(k)?typeof v==='string':Object.hasOwn(axes,k)&&Array.isArray(v)&&v.every(item=>Object.hasOwn(axes[k],item))));
-}
-let songSearchRequest;
-function bindSongSearch(){
-    const form=document.querySelector('#song-search');
-    if(!form)return;
-    form.onsubmit=async e=>{
-        e.preventDefault();songSearchRequest?.abort();
-        const ctl=new AbortController();songSearchRequest=ctl;
-        const out=app.querySelector('[data-song-results]'),data=new FormData(form),results=new Map(),notes=[];
-        const draw=()=>{
-            const rows=[...results.values()];
-            out.innerHTML=rows.map((t,i)=>`<div class="line"><div>${esc(t.title)}<small>${esc(t.artist+' · '+t.source)}</small></div><button data-song="${i}">В коллекцию</button></div>`).join('')+`<p>${esc(notes.join(' · '))}</p>`;
-            out.querySelectorAll('[data-song]').forEach(b=>b.onclick=()=>{
-                const t=rows[+b.dataset.song],key=t.sourceArtists?.[0]||t.artistIds[0],found=artistLookup.get(key);
-                openCollection([found||{id:key,name:t.artistName||t.artist,source:t.source}],false,[t]);
-            });
-        };
-        out.textContent='Поиск в базе…';await capabilitiesReady;
-        for(const external of [false,true]){
-            await Promise.all(catalogIds(catalogMode()).map(async source=>{
-                if(!external&&source!=='musicbrainz')return;
-                const params=new URLSearchParams({q:data.get('title'),artist:data.get('artist'),source,external});
-                try{const response=await catalogPage('/api/catalog/songs?'+params,ctl.signal);for(const t of response.tracks)results.set(t.id,t);}
-                catch(err){if(!ctl.signal.aborted)notes.push(catalogServices[source].name+' · '+err.message);}
-            }));
-            if(ctl.signal.aborted||!out.isConnected)return;
-            if(external&&!results.size)notes.push('Записей не найдено.');
-            draw();
-        }
-    };
 }
