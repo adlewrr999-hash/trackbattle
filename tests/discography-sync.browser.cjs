@@ -5,7 +5,7 @@ const mb='10000000-0000-4000-8000-000000000001', genius='genius-43';
 const base=process.env.TRACKBATTLE_URL||'http://127.0.0.1:8000/';
 async function scenario(browser,{size,signed,mode,slow=false,quota=false}){
     const page=await browser.newPage(),errors=[];
-    page.setDefaultTimeout(10000);
+    page.setDefaultTimeout(size>=10000?120000:20000);
     page.on('pageerror',e=>errors.push(e.message));
     const profiles=[{id:mb,name:'MB fixture',source:'MusicBrainz'},{id:genius,name:'Genius fixture',source:'Genius'}]
         .filter(a=>mode==='all'||mode===a.source.toLowerCase());
@@ -44,8 +44,8 @@ async function scenario(browser,{size,signed,mode,slow=false,quota=false}){
     await page.goto(base);
     await page.locator('#load').waitFor();
     if(mode==='genius')await page.locator('[data-page=artists]').click();
-    await page.evaluate(({profiles,mode})=>{
-        draft.catalogMode=mode;addTournamentArtists(profiles);home();
+    await page.evaluate(async({profiles,mode})=>{
+        draft.catalogMode=mode;await addTournamentArtists(profiles);home();
     },{profiles,mode});
     if(signed)await page.waitForFunction(()=>Account.state()?.data?.['tb-builder']?.draft?.artists?.length);
     await page.locator('#load').click();
@@ -69,38 +69,27 @@ async function scenario(browser,{size,signed,mode,slow=false,quota=false}){
     }
     if(quota){
         await page.evaluate(()=>{
-            window.realSetItem=Storage.prototype.setItem;
-            Storage.prototype.setItem=function(k,v){
-                if(k.endsWith(window.failingKey))throw new DOMException('Test quota','QuotaExceededError');
-                return window.realSetItem.call(this,k,v);
-            };window.failingKey='tb-track-collections';
-        });
-        await modal.locator('[data-save]').click();
-        await modal.getByText(/места в браузере/i).waitFor();
-        await page.evaluate(()=>window.failingKey='tb-builder');
-        await modal.locator('[data-apply]').click();
-        assert(await modal.isVisible());
-        assert.equal(await page.evaluate(()=>draft.tracks.length),0);
-        const previous=await page.evaluate(()=>{
-            Storage.prototype.setItem=window.realSetItem;
-            const before=[collectionKey,builderKey,libraryKey].map(k=>localStorage.getItem(Account.scope(k)));
             let low=0,high=8*1024*1024;
             while(high-low>1){
                 const mid=Math.floor((high+low)/2);
                 try{localStorage.setItem('test-quota','x'.repeat(mid));low=mid;}
                 catch(error){if(error.name!=='QuotaExceededError')throw error;high=mid;}
             }
-            localStorage.setItem('test-quota','x'.repeat(low-1500));
-            return before;
+            try{localStorage.setItem('tb-builder','x'.repeat(16000));throw Error('Legacy quota did not fail');}
+            catch(e){if(e.name!=='QuotaExceededError')throw e;}
         });
-        await modal.locator('[data-apply]').click();
-        await modal.getByText(/места в браузере/i).waitFor();
-        assert(await modal.isVisible());
-        assert.deepEqual(await page.evaluate(()=>[collectionKey,builderKey,libraryKey].map(k=>localStorage.getItem(Account.scope(k)))),previous);
-        await page.evaluate(()=>localStorage.removeItem('test-quota'));
     }
     await modal.locator('[data-save]').click();
+    await modal.locator('[data-save-notice]').getByText(/сохранена/).waitFor();
     assert.equal(await page.evaluate(()=>get(collectionKey,[]).reduce((n,r)=>n+r.selected.length,0)),size);
+    if(quota){
+        await modal.locator('[data-close]').click();
+        await page.route('**/api/catalog/**/collection?*',r=>r.abort('internetdisconnected'));
+        await page.locator('#load').click();
+        await modal.locator('[data-status]').getByText(/Загрузка неполная/).first().waitFor();
+        assert.equal(await modal.locator('input[data-id]:checked').count(),size);
+        await modal.locator('[data-tab=remix]').click();
+    }
     if(slow)await modal.locator('[data-sync-notice]').getByText(/Сохранение на сервере отложено/).waitFor();
     await modal.locator('[data-apply]').click();
     await modal.waitFor({state:'detached'});
@@ -128,10 +117,10 @@ async function scenario(browser,{size,signed,mode,slow=false,quota=false}){
     assert.deepEqual(await page.evaluate(()=>draft.tracks.map(t=>t.id).sort()),ids);
     if(signed){
         assert.deepEqual(account.data['tb-builder'].draft.tracks[0].analysis,rows[0][0].analysis);
-        if(slow)assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('tb-account:'+Account.state().id+':base')).encoding),'tb-sync-gzip-1');
+        if(slow)assert.equal(await page.evaluate(()=>localStorage.getItem(Account.scope('tb-builder'))),null);
     }
     assert.deepEqual(errors,[]);
-    const bytes=await page.evaluate(()=>new Blob([localStorage.getItem(Account.scope('tb-builder'))]).size);
+    const bytes=await page.evaluate(()=>new Blob([DeviceStore.getItem(Account.scope('tb-builder'))]).size);
     console.log(`${signed?'account':'guest'} ${mode} ${size} tracks; builder ${bytes} bytes`);
     await page.close();
 }
@@ -139,6 +128,7 @@ async function scenario(browser,{size,signed,mode,slow=false,quota=false}){
     const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined});
     try{
         const long={size:1024,signed:true,mode:'all',slow:true};
+        if(process.env.TB_LARGE_ONLY){await scenario(browser,{size:10000,signed:false,mode:'all'});return;}
         if(process.env.TB_REPRO_ONLY){await scenario(browser,long);return;}
         await Promise.all([scenario(browser,long),(async()=>{
             for(const [size,signed,mode] of [[10,false,'musicbrainz'],[100,true,'genius'],[500,false,'all'],[1024,false,'all']]){

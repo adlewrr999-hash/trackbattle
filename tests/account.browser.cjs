@@ -61,7 +61,7 @@ const assert = require('node:assert/strict');
         await a.locator('#account-access').click();
         await a.locator('#account-logout').click();
         await a.getByRole('button',{name:'Войти',exact:true}).waitFor();
-        assert.equal(await a.evaluate(()=>JSON.parse(localStorage.getItem('tb-artist-library'))[0].name),'Legacy artist');
+        assert.equal(await a.evaluate(()=>get('tb-artist-library',[])[0].name),'Legacy artist');
         assert.equal(await a.evaluate(()=>localStorage.getItem('tb-saved')),null);
         const again=await make();
         await again.goto(base+'#account');

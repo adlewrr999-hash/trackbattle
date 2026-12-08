@@ -39,6 +39,9 @@ def test_real_gotrue_pkce_refresh_read_and_logout(monkeypatch):
     monkeypatch.setattr(accounts.requests,'request',forward)
     app=FastAPI()
     app.include_router(accounts.router)
+    from trackbattle_ai import lab
+    app.include_router(lab.router)
+    app.include_router(lab.public)
     uid=str(uuid4())
     client=TestClient(app,base_url=origin)
     try:
@@ -72,6 +75,17 @@ def test_real_gotrue_pkce_refresh_read_and_logout(monkeypatch):
         assert saved.status_code==200
         restored=client.get('/api/account').json()
         assert restored['revision']==current['revision']+1 and restored['data']==data
+        # Only the changed title crosses the wire; the untouched 1023 recordings stay in PostgreSQL.
+        delta={'account':uid,'revision':restored['revision'],'changes':[['set',['tb-builder','draft','tracks',0,'title'],'Исправлено']]}
+        import gzip,json
+        response=client.patch('/api/account',headers={'Origin':origin,'Content-Encoding':'gzip'},content=gzip.compress(json.dumps(delta).encode()))
+        assert response.status_code==200 and response.json()['accepted'] and 'data' not in response.json()
+        assert client.get('/api/account',params={'since':response.json()['revision']}).json()['unchanged']
+        assert client.get('/api/account',params={'since':restored['revision'],'delta':True}).json()['changes']==delta['changes']
+        assert client.patch('/api/account',headers={'Origin':origin},json=delta).status_code==409
+        tracks[0]['title']='Исправлено'
+        assert client.get('/api/account').json()['data']['tb-builder']['draft']['tracks']==tracks
+        check_moderator_session(client,uid,origin,dsn,monkeypatch)
         # Access cookie expired. Logout must also revoke the upstream refresh session.
         client.cookies.delete(accounts.access_cookie)
         result=client.post('/api/account/logout',headers={'Origin':origin,'X-Expected-Account':uid})
@@ -81,3 +95,54 @@ def test_real_gotrue_pkce_refresh_read_and_logout(monkeypatch):
     finally:
         with psycopg.connect(dsn) as db:
             db.execute('DELETE FROM auth.users WHERE id=%s',(uid,))
+
+def check_moderator_session(client,uid,origin,dsn,monkeypatch):
+    from contextlib import nullcontext
+    import json
+    import psycopg
+    from psycopg.rows import dict_row
+    from storage import PostgresConnection
+    from trackbattle_ai import lab
+    from trackbattle_ai.classifier import digest,packed,RULES
+    from music_metadata import fold
+    h={'Origin':origin}
+    url='/api/ai/lab'
+    # Roll back fixture songs, review decisions and model changes together.
+    with psycopg.connect(dsn,row_factory=dict_row) as connection, connection.transaction(force_rollback=True):
+        connection.execute('SET LOCAL search_path TO trackbattle_private')
+        db=PostgresConnection(connection)
+        monkeypatch.setattr(lab,'connect',lambda:nullcontext(db))
+        monkeypatch.setenv('CATALOG_MODERATOR_IDS','')
+        assert client.get(url).status_code==403
+        assert client.post(url+'/backfill',headers=h,json={}).status_code==403
+        monkeypatch.setenv('CATALOG_MODERATOR_IDS',uid)
+        keys=sorted([str(uuid4()),str(uuid4())])
+        title='QA '+uid
+        for key in keys:
+            # Historical records may predate the classification field.
+            t={'id':key,'title':title,'source':'MusicBrainz','artistIds':[uid],'isrcs':['QA123'],'length':180000}
+            db.execute('INSERT INTO music_recordings VALUES(?,?,?,?,?)',(key,'MusicBrainz',title,json.dumps(t),fold(title)))
+        assert client.get(url).status_code==200
+        assert client.post(url+'/backfill',headers=h,json={}).json()['processed']>=2
+        overview=client.get(url,params={'q':title}).json()
+        rows=overview['queue']
+        assert {r['id'] for r in rows}==set(keys) and all(r['facets']['version'] for r in rows)
+        label={'items':[{k:r[k] for k in ('id','fingerprint','revision')} for r in rows],
+               'labels':{'version':['original']},'decision':'confirmed','evidence':'QA recording review'}
+        preview=client.post(url+'/labels',headers=h,json=label).json()['preview']
+        assert client.post(url+'/labels',headers=h,json={**label,'preview':preview}).json()=={'saved':2}
+        reviewed=client.get(url,params={'state':'confirmed','q':title}).json()
+        assert len(reviewed['queue'])==2 and reviewed['labels']['confirmed']>=2
+        body={'left':keys[0],'right':keys[1],'kind':'duplicate','decision':'rejected'}
+        assert client.post(url+'/relations',headers=h,json=body).status_code==200
+        proposal=client.post('/api/ai/relations/propose',headers=h,json={'left':keys[0],'right':keys[1],'action':'merge','reason':'Reviewed recording identifiers'})
+        assert proposal.status_code==200
+        proposal_id=next(r['id'] for r in client.get(url).json()['proposals'] if r['left_id']==keys[0])
+        assert client.post(url+'/proposals/'+proposal_id,headers=h,json={'approve':True}).status_code==200
+        assert client.get('/api/ai/recordings/'+keys[0]+'/relations').json()[0]['decision']=='confirmed'
+        model={'schema':1,'rules':RULES,'heads':{'demo':{'bias':0,'threshold':0.8,'weights':{}}}}
+        version=digest(model)
+        db.execute('INSERT INTO ai_models VALUES(?,?,?,?) ON CONFLICT DO NOTHING',(version,1,packed(model),packed({'eligible':True})))
+        for v in [version,'rules']:
+            assert client.post(url+'/models',headers=h,json={'version':v}).status_code==200
+            assert client.get(url).json()['active']==v

@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from accounts import require_origin
 from music_sources import moderator
 from storage import connect
-from .classifier import AXES, RULES, digest, packed
+from .classifier import recording_facets, AXES, RULES, digest, packed
 from .store import audit, example, refresh, model_for
 from music_metadata import fold
 
@@ -81,7 +81,7 @@ def overview(
                             "source",
                         )
                     },
-                    "facets": t["classification"],
+                    "facets": recording_facets(t),
                     "analysis": json.loads(r["payload"]),
                     "fingerprint": r["fingerprint"],
                     "algorithm": r["algorithm"],

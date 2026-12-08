@@ -402,7 +402,7 @@ def account_response(profile, row):
     meta = profile.get('user_metadata') or {}
     identities=identity_profiles(profile)
     photo=https_image(meta.get('avatar_url')) or https_image(meta.get('picture'))
-    return {'id':profile['id'],'catalogModerator':profile['id'] in os.getenv('CATALOG_MODERATOR_IDS','').split(','),'nickname':meta.get('full_name') or meta.get('name') or '',
+    return {'syncProtocol':2,'id':profile['id'],'catalogModerator':profile['id'] in os.getenv('CATALOG_MODERATOR_IDS','').split(','),'nickname':meta.get('full_name') or meta.get('name') or '',
             'avatar':photo or next((i['photo'] for i in identities if i['photo']), ''),
             'identities':[i['provider'] for i in identities], 'identityProfiles':identities,
             'revision':row['revision'] if row else 0,'data':row['data'] if row else {}}
@@ -437,10 +437,25 @@ def unlink(request: Request, identity_id: UUID):
     return private(JSONResponse({'ok':True}))
 
 
+def sync_profile(profile, revision):
+    metadata = account_response(profile, {'revision': revision, 'data': {}})
+    metadata.pop('data')
+    return metadata
+
+
 @router.get('/api/account')
-def read_account(request: Request):
+def read_account(request: Request, since: int | None = None, delta: bool = False):
     profile = user(request)
     with connect() as connection:
+        if since is not None:
+            current=connection.execute('SELECT revision FROM accounts WHERE user_id=?',(profile['id'],)).fetchone()
+            if current and current['revision']==since:
+                return private(JSONResponse({**sync_profile(profile,since),'unchanged':True}))
+            if delta and current and current['revision']==since+1:
+                recent=connection.execute('SELECT revision,last_change FROM accounts WHERE user_id=?',(profile['id'],)).fetchone()
+                change=recent['last_change'] if recent else None
+                if change and change['from']==since and recent['revision']==since+1:
+                    return private(JSONResponse({**sync_profile(profile,since+1),'changes':change['changes']}))
         row=connection.execute('SELECT revision,data FROM accounts WHERE user_id=?',(profile['id'],)).fetchone()
         if not row or not row['data'].get('tb-token'):
             # Both devices must receive the same organizer capability on their first read.
@@ -457,10 +472,84 @@ async def json_body(request):
         data.extend(chunk)
         if len(data)>max_bytes:
             raise HTTPException(413,'Объём сохранений превышает допустимый.')
+    if request.headers.get('content-encoding','identity')!='identity':
+        if request.method!='PATCH' or request.headers.get('content-encoding')!='gzip':
+            raise HTTPException(415,'Неизвестный формат сжатия.')
+        import zlib
+        try:
+            decoder=zlib.decompressobj(31)
+            data=decoder.decompress(data,64*1024*1024+1)
+            if len(data)>64*1024*1024:raise HTTPException(413,'Изменение слишком большое.')
+            if not decoder.eof or decoder.unused_data:raise ValueError()
+        except (ValueError,zlib.error) as error:
+            raise HTTPException(422,'Повреждённый архив.') from error
     try:
         return json.loads(data)
     except (ValueError, RecursionError) as error:
         raise HTTPException(422,'Некорректные данные.') from error
+
+
+def apply_changes(data, operations):
+    if not isinstance(operations,list) or len(operations)>100_000:
+        raise ValueError()
+    for entry in operations:
+        op,path,*args=entry
+        if not isinstance(path,list) or not 1<=len(path)<=50 or path[0] not in keys or path[0]=='tb-token':
+            raise ValueError()
+        parent=data
+        for part in path[:-1]:
+            if isinstance(parent,list) and (type(part) is not int or part<0):
+                raise ValueError()
+            parent=parent[part]
+        key=path[-1]
+        if isinstance(parent,list) and (type(key) is not int or key<0):
+            raise ValueError()
+        if op=='set' and len(args)==1:
+            parent[key]=args[0]
+        elif op=='delete' and not args:
+            del parent[key]
+        elif op=='splice' and len(args)==3:
+            at,count,items=args
+            target=parent[key]
+            if not isinstance(target,list) or not isinstance(items,list) or type(at) is not int or type(count) is not int or not 0<=at<=len(target) or not 0<=count<=len(target)-at:
+                raise ValueError()
+            target[at:at+count]=items
+        elif op=='order' and len(args)==1 and isinstance(parent[key],list) and isinstance(args[0],list):
+            order=args[0]
+            if len(order)!=len(set(order)):raise ValueError()
+            existing={row['id']:row for row in parent[key]}
+            parent[key]=[existing.get(i,{'id':i}) for i in order]
+        else:
+            raise ValueError()
+    for key,value in data.items():
+        expected=dict if key in ('profile','tb-builder','tb-ui-settings') else str if key=='tb-token' else list
+        if not isinstance(value,expected):raise ValueError()
+
+
+@router.patch('/api/account')
+async def patch_account(request: Request):
+    require_origin(request)
+    profile=await run_in_threadpool(user,request)
+    body=await json_body(request)
+    if not isinstance(body,dict) or body.get('account')!=profile['id']:
+        raise HTTPException(403,'Сессия изменилась.')
+    if type(body.get('revision')) is not int:
+        raise HTTPException(422,'Некорректная версия.')
+    def commit():
+        with connect() as db:
+            row=db.execute('SELECT revision,data FROM accounts WHERE user_id=? FOR UPDATE',(profile['id'],)).fetchone()
+            if not row or row['revision']!=body['revision']:
+                return private(JSONResponse(account_response(profile,row),status_code=409))
+            try:
+                apply_changes(row['data'],body['changes'])
+                payload=json.dumps(row['data'],ensure_ascii=False,allow_nan=False)
+                change=json.dumps({'from':row['revision'],'changes':body['changes']},ensure_ascii=False)
+                db.execute('UPDATE accounts SET data=CAST(? AS jsonb),last_change=CAST(? AS jsonb),revision=revision+1 WHERE user_id=?',
+                           (payload,change if len(change.encode())<=1024*1024 else None,profile['id']))
+            except (KeyError,IndexError,TypeError,ValueError,RecursionError,psycopg.DataError) as error:
+                raise HTTPException(422,'Не удалось применить изменения аккаунта.') from error
+            return private(JSONResponse({'id':profile['id'],'revision':row['revision']+1,'accepted':True}))
+    return await run_in_threadpool(commit)
 
 
 @router.put('/api/account')

@@ -4,9 +4,8 @@ import json
 import time
 from uuid import uuid4
 
-from music_metadata import classify
 from . import relations
-from .classifier import RULES, analyze, digest, features, packed, validate
+from .classifier import recording_facets, RULES, analyze, digest, features, packed, validate
 
 
 def decoded(version, body):
@@ -80,7 +79,7 @@ def refresh(db, ids):
             )
             facets = []
             for r in changed:
-                info = json.loads(r["data"])["classification"]
+                info = recording_facets(json.loads(r["data"]))
                 info["version"] = r["fresh_version"]
                 facets.extend(
                     (r["id"], axis, v)
@@ -126,8 +125,7 @@ def annotate(db, tracks):
             ai = result[t["id"]]
             t["analysis"] = ai
             if "version" in ai:
-                if "classification" not in t:
-                    t["classification"] = classify(t)
+                t["classification"] = recording_facets(t)
                 t["classification"]["version"] = ai["version"]
                 t["classification"]["evidence"] = [
                     e for e in t["classification"]["evidence"] if e["axis"] != "version"
@@ -142,11 +140,12 @@ def audit(db, who, kind, item, detail):
 
 
 def example(track, labels, decision, revision, algorithm, evidence):
+    facets = recording_facets(track)
     return {
         "id": track["id"],
         "features": features(track),
         "artists": sorted(set(track.get("artistIds") or [])),
-        "family": track["classification"]["baseTitle"],
+        "family": facets["baseTitle"],
         "labels": labels,
         "source": "musicbrainz-core",
         "license": "CC0-1.0",
@@ -157,6 +156,6 @@ def example(track, labels, decision, revision, algorithm, evidence):
         "evidence": evidence,
         "url": track.get("url", ""),
         "baseline": {
-            k: track["classification"][k] for k in ("version", "status", "type", "role")
+            k: facets[k] for k in ("version", "status", "type", "role")
         },
     }

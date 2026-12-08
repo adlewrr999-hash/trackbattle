@@ -17,10 +17,12 @@ class PostgresConnection:
 
     def executemany(self, query, rows):
         with self.connection.cursor() as cursor:
-            cursor.executemany(query.replace('?', '%s'),rows)
+            cursor.executemany(query.replace('%', '%%').replace('?', '%s'),rows)
 
     def execute(self, query, values=()):
-        return self.connection.execute(query.replace('?', '%s'), values)
+        if not values:
+            return self.connection.execute(query)
+        return self.connection.execute(query.replace('%', '%%').replace('?', '%s'), values)
 
 
 @contextmanager
@@ -38,6 +40,11 @@ def connect():
             yield connection
 
 
+def catalog_migrations():
+    # The standalone catalog shares this schema with PostgreSQL; account migrations are PostgreSQL-only.
+    return [ROOT / 'migrations' / name for name in ('003_music_catalog.sql', '004_ai_lab.sql')]
+
+
 def initialize():
     if DATABASE_URL:
         import psycopg
@@ -50,6 +57,5 @@ def initialize():
     with connect() as connection:
         connection.execute('CREATE TABLE IF NOT EXISTS battles(id TEXT PRIMARY KEY, owner TEXT NOT NULL, state TEXT NOT NULL, public INTEGER NOT NULL)')
         connection.execute('CREATE TABLE IF NOT EXISTS votes(battle TEXT, match TEXT, voter TEXT, score INTEGER, PRIMARY KEY(battle,match,voter))')
-        for path in sorted((ROOT/'migrations').glob('*.sql')):
-            if path.name[:3] >= '003':
-                connection.executescript(path.read_text().replace('SET search_path TO trackbattle_private;', ''))
+        for path in catalog_migrations():
+            connection.executescript(path.read_text().replace('SET search_path TO trackbattle_private;', ''))

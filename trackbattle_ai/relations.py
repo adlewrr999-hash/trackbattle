@@ -2,11 +2,11 @@
 
 import json
 from music_metadata import fold
-from .classifier import packed
+from .classifier import recording_facets, packed
 
 
 def relation(left, right):
-    a, b = left["classification"], right["classification"]
+    a, b = recording_facets(left), recording_facets(right)
     if not left.get("artistIds") or set(left["artistIds"]) != set(
         right.get("artistIds", [])
     ):

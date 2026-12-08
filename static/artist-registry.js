@@ -90,7 +90,7 @@ async function resolveArtistRows(rows,signal) {
     const now=matchDecisions();
     const resolved=ArtistIdentity.resolve(pool,now,true);
     const learned=resolved.found;
-    if(learned.length)saveMatches(learned);
+    if(learned.length)await saveMatches(learned);
     refreshArtists();
     const seen=new Set(), results=[];
     for(const row of rows) {
@@ -100,7 +100,7 @@ async function resolveArtistRows(rows,signal) {
     }
     return results;
 }
-function changeArtistMatch(left,right,join) {
+async function changeArtistMatch(left,right,join) {
     const changes=[];
     if(join) {
         const a=ArtistIdentity.parts(left)[0], b=ArtistIdentity.parts(right)[0];
@@ -112,7 +112,7 @@ function changeArtistMatch(left,right,join) {
     } else {
         for(const p of ArtistIdentity.parts(left))if(p.id!==right.id)changes.push(ArtistIdentity.decision(p,right,'apart','Разделено пользователем'));
     }
-    if(!saveMatches(changes))return false;
+    if(!await saveMatches(changes))return false;
     refreshArtists();
     return true;
 }
@@ -138,13 +138,13 @@ function reviewArtists(a,options,after) {
         list.innerHTML=ranked.map(({p,i})=>`<div class="line"><div>${sourceBadges(p)} ${esc(p.name)}<small>${esc(p.detail||p.id)} · ${artistProfileLinks(p)}</small></div><button data-join-profile="${i}">Объединить</button></div>`).join('');
     };
     draw();dialog.querySelector('input')?.addEventListener('input',draw);
-    dialog.onclick=e=>{
+    dialog.onclick=async e=>{
         if(e.target.closest('[data-close]'))return dialog.close();
         const split=e.target.closest('[data-separate]'), merge=e.target.closest('[data-join-profile]');
         if(!split&&!merge)return;
         const b=split?parts[+split.dataset.separate]:peers[+merge.dataset.joinProfile];
         if(!confirm((split?'Отделить профиль ':'Подтвердить, что это один исполнитель: ')+b.name+' ('+b.source+')?'))return;
-        if(changeArtistMatch(a,b,!split)){dialog.close();after();}
+        if(await changeArtistMatch(a,b,!split)){dialog.close();after();}
     };
     document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
 }

@@ -105,8 +105,22 @@ def scores(fields, model):
     }
 
 
+def recording_facets(track):
+    stored = track.get("classification")
+    if not isinstance(stored, dict):
+        return classify(track)
+    fields = {k: stored[k] for k in ("status", "type", "version", "role")
+              if isinstance(stored.get(k), list) and all(isinstance(v, str) for v in stored[k])}
+    if isinstance(stored.get("baseTitle"), str):
+        fields["baseTitle"] = stored["baseTitle"]
+    if isinstance(stored.get("evidence"), list):
+        fields["evidence"] = [v for v in stored["evidence"] if isinstance(v, dict)
+                              and all(isinstance(v.get(k), str) for k in ("axis", "value", "confidence"))]
+    return fields if len(fields) == 6 else {**classify(track), **fields}
+
+
 def analyze(track, model=None):
-    f = dict(track["classification"])
+    f = dict(recording_facets(track))
     parsed = classify(track)
     f["version"] = parsed["version"]
     evidence = f.get("evidence", [])

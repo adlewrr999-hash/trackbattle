@@ -57,10 +57,10 @@ function loadPersonal(artist,mode) {
     const id=(artist.entityId||'tb-artist:'+artist.id)+'|'+mode;
     const ids=new Set([id,...[...artistIdentities(artist)].map(key=>'tb-artist:'+key+'|'+mode)]);
     const records=get(collectionKey,[]).filter(r=>validCollection(r)&&ids.has(r.id));
-    const data={id,selected:[],excluded:[],sets:{},custom:{},patches:{},joins:{},apart:[],settings:{},initialized:false};
+    const data={id,selected:[],excluded:[],recordings:{},sets:{},custom:{},patches:{},joins:{},apart:[],settings:{},initialized:false};
     for(const row of records) {
         for(const k of ['selected','excluded','apart'])data[k]=[...new Set([...data[k],...(row[k]||[])])];
-        for(const k of ['sets','custom','patches','joins','settings'])Object.assign(data[k],row[k]||{});
+        for(const k of ['sets','custom','patches','joins','settings','recordings'])Object.assign(data[k],row[k]||{});
         data.initialized ||= row.initialized;
     }
     return {data,ids};
@@ -80,18 +80,19 @@ function editRecording(t, patch, onApply, onPropose) {
         if(!title || url && !safeUrl(url).startsWith('https:'))return toast('Проверь название и HTTPS-ссылку.');
         if(title!==t.title)next.title=title;if(url!==(t.url||''))next.url=url;
         for(const axis of Object.keys(axes)){const v=form.getAll(axis);if(!v.length)return toast('Выбери значение для поля «'+axisNames[axis]+'».');if(v.slice().sort().join()!==f[axis].slice().sort().join())next[axis]=v;}
-        try{if(e.submitter?.value==='propose')await onPropose(next);else onApply(next);dialog.close();}
+        try{if(e.submitter?.value==='propose')await onPropose(next);else await onApply(next);dialog.close();}
         catch(error){dialog.querySelector('[role=status]').textContent=error.message;}
     };
     dialog.showModal();
 }
 async function openCollection(artists,rare=false,initial=[]) {
     const mode=catalogMode(),scope=Account.scope(builderKey),controller=new AbortController();
+    try{await DeviceStore.load(Account.scope(collectionKey));}catch(error){return toast(storageMessage(error));}
     if(!['all','extended'].includes(mode))artists=artists.map(a=>strictProfile(a,mode)).filter(Boolean);
     if(!artists.length)return toast('Выбери исполнителя из доступного каталога.');
     const persons=artists.map(a=>{
         const person=loadPersonal(a,mode);
-        return {...person,baseline:structuredClone(person.data)};
+        return {...person,baseline:structuredClone({...person.data,recordings:{}})};
     });
     const single=artists.length===1, pref=persons[0].data;
     const owns=(t,i)=>artistOwns(artists[i],t);
@@ -122,6 +123,7 @@ async function openCollection(artists,rare=false,initial=[]) {
     const filter=k=>filters.querySelector('[name="'+k+'"]').value;
     for(const {data} of persons){
         data.selected.forEach(id=>{selected.add(id);savedIds.add(id);});data.excluded.forEach(id=>excluded.add(id));
+        for(const t of Object.values(data.recordings)){addRaw(t);seeds.add(t.id);}
         Object.values(data.custom).forEach(addRaw);
     }
     for(const t of [...draft.tracks.filter(t=>artists.some(a=>artistOwns(a,t))),...initial]){
@@ -255,6 +257,9 @@ async function openCollection(artists,rare=false,initial=[]) {
             const mine=items.filter(t=>owns(t,i)),known=new Set(mine.flatMap(trackIds));
             latest.selected=[...new Set([...latest.selected.filter(id=>!known.has(id)&&(!baseline.selected.includes(id)||selected.has(id))),...mine.filter(isSelected).flatMap(trackIds)])];
             latest.excluded=[...new Set([...latest.excluded.filter(id=>!known.has(id)),...[...known].filter(id=>excluded.has(id))])];
+            const retained=new Set([...latest.selected,...Object.values(latest.sets).flatMap(set=>set.ids)]);
+            for(const id of Object.keys(latest.recordings))if(!retained.has(id))delete latest.recordings[id];
+            for(const id of retained)if(raw.has(id))latest.recordings[id]=raw.get(id);
             latest.settings={view:view.value,...Object.fromEntries([...filters.querySelectorAll('[name]')].map(e=>[e.name,e.value]))};
             latest.initialized=true;
             return latest;
@@ -265,20 +270,25 @@ async function openCollection(artists,rare=false,initial=[]) {
         savedIds.clear();
         updates.forEach((value,i)=>{
             Object.assign(persons[i].data,value);
-            persons[i].baseline=structuredClone(value);
+            persons[i].baseline=structuredClone({...value,recordings:{}});
             value.selected.forEach(id=>savedIds.add(id));
         });
     }
-    function persist(){
+    async function persist(){
+        if(dialog.inert)return false;
+        dialog.inert=true;
         try{
             const next=prepareCollection();
-            writeLocalBatch([[collectionKey,next.list]]);saved(next.updates);
+            await writeLocalBatch([[collectionKey,next.list]]);saved(next.updates);
             q('[data-save-notice]').textContent='Коллекция сохранена в этом браузере.';
             return true;
         }catch(error){q('[data-save-notice]').textContent=storageMessage(error);return false;}
+        finally{dialog.inert=false;}
     }
-    q('[data-save]').onclick=()=>{if(persist())draw();};
-    q('[data-apply]').onclick=()=>{
+    q('[data-save]').onclick=async()=>{if(await persist())draw();};
+    q('[data-apply]').onclick=async()=>{
+        if(dialog.inert)return;
+        dialog.inert=true;const button=q('[data-apply]');button.disabled=true;
         let picked;
         try{
             const personal=prepareCollection();
@@ -302,29 +312,29 @@ async function openCollection(artists,rare=false,initial=[]) {
                 types:[...new Set([...current.types,...picked.map(t=>t.category)])]};
             const changes=[[collectionKey,personal.list],[builderKey,builderSnapshot(next,modes)]];
             if(lineup.count)changes.push([libraryKey,lineup.entries]);
-            writeLocalBatch(changes);
+            await writeLocalBatch(changes);
             draft=next;sourceDrafts=modes;saved(personal.updates);
-        }catch(error){q('[data-save-notice]').textContent=storageMessage(error);return;}
+        }catch(error){dialog.inert=false;button.disabled=false;q('[data-save-notice]').textContent=storageMessage(error);return;}
         dialog.close();if(inBuilder())home();toast('Выбрано для турнира: '+picked.length);
     };
     function setMenu(){
         if(!single)return;const select=q('[data-set]'),last=select.value;
         select.innerHTML=Object.entries(pref.sets).map(([id,s])=>`<option value="${esc(id)}">${esc(s.name)} · ${s.ids.length}</option>`).join('');if(pref.sets[last])select.value=last;
     }
-    dialog.querySelectorAll('[data-set-action]').forEach(b=>b.onclick=()=>{
+    dialog.querySelectorAll('[data-set-action]').forEach(b=>b.onclick=async()=>{
         let key=q('[data-set]').value;const op=b.dataset.setAction,entry=pref.sets[key];
         if(op==='use'&&entry){const ids=new Set(entry.ids);selected.clear();entry.ids.forEach(id=>selected.add(id));items.forEach(t=>select(t,trackIds(t).some(id=>ids.has(id))));draw();return;}
         if(op==='create'||op==='rename'){if(op==='rename'&&!entry)return;const name=prompt('Название набора',entry&&op==='rename'?entry.name:'')?.trim();if(!name)return;
             if(op==='create'){key=id();pref.sets[key]={name:name.slice(0,120),ids:[...selected]};}else entry.name=name.slice(0,120);
         }else if(op==='update'&&entry)entry.ids=[...selected];
         else if(op==='remove'&&entry&&confirm('Удалить набор «'+entry.name+'»?'))delete pref.sets[key];else return;
-        if(persist()){setMenu();if(pref.sets[key])q('[data-set]').value=key;draw();}
+        if(await persist()){setMenu();if(pref.sets[key])q('[data-set]').value=key;draw();}
     });
     function editTrack(t){
         const owner=persons.find((_,i)=>owns(t,i))?.data||pref;
-        const apply=patch=>{
+        const apply=async patch=>{
             owner.patches[t.id]=patch;rebuild();
-            if(!persist())throw Error(q('[data-save-notice]').textContent);
+            if(!await persist())throw Error(q('[data-save-notice]').textContent);
             draw();
         };
         const proposal=Account.state()&&recordingId.test(t.id)?patch=>api('/api/catalog/recordings/'+t.id+'/proposals',{patch,artist:t.sourceArtists?.find(id=>recordingId.test(id))}).then(()=>toast('Передано на модерацию')):null;
@@ -347,20 +357,20 @@ async function openCollection(artists,rare=false,initial=[]) {
                 };
             }
         }
-        controls.onclick=e=>{
+        controls.onclick=async e=>{
             if(e.target.matches('[data-merge]')){const child=controls.querySelector('select').value;if(!child)return;owner.joins[child]=t.id;}
             else if(e.target.matches('[data-split]')){owner.apart=[...new Set([...owner.apart,...trackIds(t)])];for(const k of trackIds(t))delete owner.joins[k];}
             else return;
             rebuild();
-            if(!persist()){box.querySelector('[role=status]').textContent=q('[data-save-notice]').textContent;return;}
+            if(!await persist()){box.querySelector('[role=status]').textContent=q('[data-save-notice]').textContent;return;}
             draw();box.closest('dialog').close();
         };
     }
-    q('[data-new]').onclick=()=>{
+    q('[data-new]').onclick=async()=>{
         if(!single)return toast('Открой коллекцию одного исполнителя.');
         const title=prompt('Название отсутствующей композиции')?.trim();if(!title)return;
         const a=artists[0],t={id:'manual-'+id(),title:title.slice(0,500),artist:a.name,artistIds:[a.id],sourceArtists:[a.id],category:'other',source:'Вручную',date:''};
-        pref.custom[t.id]=t;addRaw(t);select(t,true);rebuild();const stored=persist();draw();if(stored)editTrack(t);
+        pref.custom[t.id]=t;addRaw(t);select(t,true);rebuild();const stored=await persist();draw();if(stored)editTrack(t);
     };
     q('[data-online]').onclick=async()=>{
         if(!input.value.trim())return toast('Введи название композиции.');
@@ -413,7 +423,7 @@ async function openCollection(artists,rare=false,initial=[]) {
 }
 function validCollection(r){
     const object=x=>x&&typeof x==='object'&&!Array.isArray(x);
-    return typeof r?.id==='string' && ['selected','excluded','apart'].every(k=>Array.isArray(r[k])&&r[k].every(v=>typeof v==='string')) &&
+    return typeof r?.id==='string' && (r.recordings===undefined||object(r.recordings)&&Object.values(r.recordings).every(t=>typeof t?.id==='string'&&typeof t.title==='string')) && ['selected','excluded','apart'].every(k=>Array.isArray(r[k])&&r[k].every(v=>typeof v==='string')) &&
         ['sets','custom','patches','joins','settings'].every(k=>object(r[k])) &&
         Object.values(r.sets).every(s=>typeof s?.name==='string'&&Array.isArray(s.ids)&&s.ids.every(v=>typeof v==='string')) &&
         Object.values(r.custom).every(t=>typeof t?.id==='string'&&typeof t.title==='string'&&Array.isArray(t.artistIds)) &&

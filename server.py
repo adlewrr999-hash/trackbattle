@@ -526,12 +526,27 @@ def close(bid:str,body:Close,x_token:Optional[str]=Header(None)):
 STATIC_DIR = ROOT / 'static'
 
 
+def shell_assets():
+    assets = [*sorted(STATIC_DIR.glob('*.js')),STATIC_DIR/'style.css']
+    return {p.name:hashlib.sha256(p.read_bytes()).hexdigest()[:16] for p in assets if p.name!='offline-worker.js'}
+
+
+@app.get('/sw.js', include_in_schema=False)
+def offline_worker():
+    assets=shell_assets()
+    urls=['/', *['/'+name+'?v='+version for name,version in assets.items()],
+          '/arena-grain.png','/studio-cover.webp', *['/providers/'+p.name for p in sorted((STATIC_DIR/'providers').glob('*.svg'))]]
+    worker=(STATIC_DIR/'offline-worker.js').read_text(encoding='utf-8')
+    version=hashlib.sha256((json.dumps(urls)+worker).encode()+(STATIC_DIR/'index.html').read_bytes()).hexdigest()[:20]
+    manifest={'assets':urls,'name':'trackbattle-shell-'+version}
+    return Response(worker.replace('=MANIFEST;','='+json.dumps(manifest)+';'),media_type='text/javascript',headers={'Cache-Control':'no-cache'})
+
+
 @app.api_route('/', methods=['GET', 'HEAD'], include_in_schema=False)
 @app.api_route('/index.html', methods=['GET', 'HEAD'], include_in_schema=False)
 def frontend():
     html = (STATIC_DIR / 'index.html').read_text(encoding='utf-8')
-    for asset in ('ai-lab.js','recommendations.js','artist-identity.js','artist-registry.js','discography.js','collection.js', 'style.css', 'engine.js', 'app.js', 'account.js'):
-        digest = hashlib.sha256((STATIC_DIR / asset).read_bytes()).hexdigest()[:16]
+    for asset,digest in shell_assets().items():
         html = html.replace(f'"{asset}"', f'"{asset}?v={digest}"')
     return HTMLResponse(html, headers={
         'Cache-Control': 'no-cache', 'X-Content-Type-Options':'nosniff',

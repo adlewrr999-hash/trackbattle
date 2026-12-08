@@ -4,22 +4,22 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const cat={album:'Альбом',single:'Сингл',ep:'EP',other:'Другие / фиты',mixtape:'Микстейп',remix:'Ремикс',live:'Live',instrumental:'Инструментал',demo:'Демо',unreleased:'Невышедший',deleted:'Удалённый',snippet:'Отрывок',alternate:'Альтернативная версия',exclusive:'Эксклюзив',lost:'Утраченная запись',unconfirmed:'Не подтверждён'};
 const defaults=()=>({collectionSelection:true,artists:[],tracks:[],slots:16,mode:'equal',quota:16,from:'',to:'',unknown:true,soloOnly:false,adaptive:true,types:['album','single','ep','mixtape','other'],selection:'random',name:'',visibility:'private',minimum:1,excluded:[],loaded:false});
 let draft=defaults(), searchResults=[],searchOffset=0,searchTotal=0,searchTerm='',active=null,score=50,previewFilter='',previewPage=0,poll=null,viewPage='home';
-function get(k,d){try{return JSON.parse(localStorage.getItem(Account.scope(k)))??d}catch{return d}}
+function get(k,d){try{return JSON.parse(DeviceStore.getItem(Account.scope(k)))??d}catch{return d}}
 // Commit related browser keys in one event turn. Queue account sync only after all writes succeed.
 function writeLocalBatch(entries) {
     const changes=entries.map(([key,value])=>[Account.scope(key),JSON.stringify(value)]);
-    if(commitStorage(changes) && entries.some(([key])=>Account.tracks(key)))Account.queue();
+    return DeviceStore.commit(changes,{user:true}).then(changed=>{if(changed && entries.some(([key])=>Account.tracks(key)))Account.queue();return changed;});
 }
 function storageMessage(error) {
-    if(error.name==='QuotaExceededError')return 'Недостаточно места в браузере для сохранения. Уменьши выбор или освободи место и повтори попытку.';
+    if(error.name==='QuotaExceededError')return 'Недостаточно места в браузере для сохранения. Браузер исчерпал квоту IndexedDB. Выбор остаётся открыт. Проверь доступное место на устройстве.';
     if(error.name==='SecurityError')return 'Браузер заблокировал локальное хранилище. Проверь разрешения сайта.';
     return 'Не удалось сохранить изменения: '+(error.message||String(error));
 }
-function put(key,value){
-    try{writeLocalBatch([[key,value]]);return true;}
+async function put(key,value){
+    try{await writeLocalBatch([[key,value]]);return true;}
     catch(error){toast(storageMessage(error));return false;}
 }
-let token=get('tb-token','');if(!token){token=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');put('tb-token',token)}
+let token='',deviceReady=false;
 function toast(s){let t=$('#toast');t.textContent=s;t.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.style.display='none',4500)}
 async function api(url, body, signal) {
     if (offline) throw Error('Для живого поиска и коллективных турниров запустите сервер из архива.');
@@ -28,18 +28,23 @@ async function api(url, body, signal) {
         headers: {'Content-Type': 'application/json', ...(url.startsWith('/api/community') ? {'X-Token':token} : {})},
         ...(body === undefined ? {} : {method: 'POST', body: JSON.stringify(body)}),
     });
-    const data = await response.json();
+    const data = await response.json().catch(()=>null);
     if (!response.ok) {
         const wait = Number(response.headers.get('Retry-After'));
-        const detail = typeof data.detail === 'string' ? data.detail : 'Ошибка запроса';
+        const detail = typeof data?.detail === 'string' ? data.detail : 'Ошибка сервера (HTTP '+response.status+').';
         throw Error(wait > 0 ? detail + ` Повторная попытка через ${wait} с.` : detail);
     }
+    if(data===null)throw Error('Сервер вернул некорректный ответ.');
     return data;
 }
 function safeUrl(s){try{let u=new URL(s);return ['https:','http:'].includes(u.protocol)?u.href:''}catch{return ''}}
 function year(t){return /^\d{4}/.test(t.date)?Number(t.date.slice(0,4)):null}
 function id(){return crypto.randomUUID?.()||Array.from(crypto.getRandomValues(new Uint32Array(4)),x=>x.toString(16)).join('')}
-function saveLocal(){active.updated=Date.now();let list=get('tb-saved',[]).filter(t=>t.id!==active.id);list.unshift(active);put('tb-saved',list)}
+async function saveLocal(tournament=active){
+    tournament.updated=Date.now();
+    await DeviceStore.saveTournament(Account.scope('tb-saved'),tournament);
+    Account.queue();
+}
 function progress(t){return t.rounds.flatMap(r=>r.matches).filter(m=>m.score!==null).length}
 function stopPoll(){if(poll)clearInterval(poll);poll=null}
 function setRoute(route) {
@@ -51,8 +56,17 @@ let artistSlots = 0;
 const bracketSizes = [4,8,16,32,64,128,256,512,1024];
 const inBuilder = () => viewPage === 'home' || viewPage === 'artists';
 
-function page(p){if(!['home','artists'].includes(p))searchRequest?.abort();saveBuilder();if(p==='home'||p==='artists')artistCup=p==='artists';stopPoll();if(p!=='battle')setBattleAmbient();viewPage=p;setRoute(p);render()}
+function page(p){if(!deviceReady)return;if(!['home','artists'].includes(p))searchRequest?.abort();saveBuilder();if(p==='home'||p==='artists')artistCup=p==='artists';stopPoll();if(p!=='battle')setBattleAmbient();viewPage=p;setRoute(p);render()}
+function requireStored(keys,action){
+    const missing=keys.map(Account.scope).filter(k=>!DeviceStore.loaded(k));
+    if(!missing.length)return false;
+    const route=viewPage;
+    Promise.all(missing.map(k=>DeviceStore.load(k))).then(()=>{if(viewPage===route)action();}).catch(error=>toast(storageMessage(error)));
+    return true;
+}
 function render(){
+    if(['archive','statistics','history','library','preview','battle','community'].includes(viewPage) &&
+        requireStored(['tb-saved','tb-community-history','tb-music-references'],render))return;
     document.querySelectorAll('[data-page]').forEach(button => {
         if (button.dataset.page === (viewPage === 'history' ? 'archive' : viewPage)) {
             button.setAttribute('aria-current', 'page');
@@ -240,7 +254,7 @@ async function importCollection(event) {
                 : {yandexUrl:'https://music.yandex.ru/artist/' + artist.id};
             const existing = target.artists.find(item => sameArtist(item,linked));
             if (existing) continue;
-            added+=addTournamentArtists([{...linked,...profile}]);
+            added+=await addTournamentArtists([{...linked,...profile}]);
             unresolved++;
         }
         status(`Добавлено: ${added}.` + (unresolved ? ` Для ${unresolved} исполнителей пока доступен только источник по ссылке. Совпадение в MusicBrainz можно выбрать вручную в библиотеке.` : ''));
@@ -278,13 +292,13 @@ updateBuilderSummary();
 $('#artist-link-import').onsubmit=importCollection;
 $('#rotation-order')?.addEventListener('change', event => { rotationOrder = event.target.value; });
 $('#artist-slots')?.addEventListener('change', event => { artistSlots = Number(event.target.value); });
- $('#search-form').onsubmit=e=>{e.preventDefault();doSearch()};$('#prev-search')?.addEventListener('click',()=>applySearchPage(Math.max(0,searchOffset-25)));$('#next-search')?.addEventListener('click',()=>applySearchPage(searchOffset+25));$('#more-search')?.addEventListener('click',()=>doSearch(true));app.querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>reviewArtists(searchResults[+b.dataset.review],discovered,()=>{discovered=ArtistIdentity.resolve(rawResults,matchDecisions()).result;applySearchPage(0);}));document.querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>{const artist=searchResults[+b.dataset.add];addTournamentArtists([artist]);home();openCollection([artist])});document.querySelectorAll('[data-delartist]').forEach(b=>b.onclick=()=>{let a=draft.artists.splice(+b.dataset.delartist,1)[0];draft.tracks=draft.tracks.filter(t=>!t.sourceArtists?.includes(a.id)||draft.artists.some(z=>t.artistIds.includes(z.id)||t.sourceArtists.includes(z.id)));home()});$('#manual-artist').onclick=()=>{let n=prompt('Имя исполнителя');if(n?.trim()){addTournamentArtists([manualArtist(n.trim())]);home()}};$('#demo').onclick=demo;$('#load').onclick=()=>openCollection(draft.artists);$('#archive').onclick=()=>openCollection(draft.artists,true);$('#custom').onclick=custom;
+ $('#search-form').onsubmit=e=>{e.preventDefault();doSearch()};$('#prev-search')?.addEventListener('click',()=>applySearchPage(Math.max(0,searchOffset-25)));$('#next-search')?.addEventListener('click',()=>applySearchPage(searchOffset+25));$('#more-search')?.addEventListener('click',()=>doSearch(true));app.querySelectorAll('[data-review]').forEach(b=>b.onclick=()=>reviewArtists(searchResults[+b.dataset.review],discovered,()=>{discovered=ArtistIdentity.resolve(rawResults,matchDecisions()).result;applySearchPage(0);}));document.querySelectorAll('[data-add]').forEach(b=>b.onclick=async()=>{const artist=searchResults[+b.dataset.add];await addTournamentArtists([artist]);home();openCollection([artist])});document.querySelectorAll('[data-delartist]').forEach(b=>b.onclick=()=>{let a=draft.artists.splice(+b.dataset.delartist,1)[0];draft.tracks=draft.tracks.filter(t=>!t.sourceArtists?.includes(a.id)||draft.artists.some(z=>t.artistIds.includes(z.id)||t.sourceArtists.includes(z.id)));home()});$('#manual-artist').onclick=async()=>{let n=prompt('Имя исполнителя');if(n?.trim()){await addTournamentArtists([manualArtist(n.trim())]);home()}};$('#demo').onclick=demo;$('#load').onclick=()=>openCollection(draft.artists);$('#archive').onclick=()=>openCollection(draft.artists,true);$('#custom').onclick=custom;
 for(let f of ['name','from','to','quota','minimum'])if($('#'+f))$('#'+f).oninput=e=>draft[f]=['quota','minimum'].includes(f)?+e.target.value:e.target.value;
 for(let f of ['mode','visibility','selection'])$('#'+f).onchange=e=>{draft[f]=e.target.value;if(f!=='selection')home()};for(let f of ['unknown','adaptive','soloOnly'])$('#'+f).onchange=e=>draft[f]=e.target.checked;
 document.querySelectorAll('[data-slot]').forEach(b=>b.onclick=()=>{draft.slots=+b.dataset.slot;home()});for(let f of ['quota','from','to'])document.querySelectorAll('[data-a'+f+']').forEach(b=>b.oninput=()=>draft.artists[+b.dataset['a'+f]][f]=f==='quota'?+b.value:b.value);$('#preview').onclick=()=>{if(draft.from&&draft.to&&+draft.from>+draft.to)return toast('Проверь диапазон дат');if(draft.artists.some(a=>a.from&&a.to&&+a.from>+a.to))return toast('Проверь индивидуальные даты');previewPage=0;previewFilter='';previewArtist='';previewState='';page('preview')};}
 const normalized = text => String(text??'').normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
 let catalogStatus='';
-function custom(){let d=document.createElement('dialog');d.innerHTML=`<form id="custom-form"><h2>Добавить композицию</h2><div class="field"><label>Название</label><input name="title" required maxlength="500"></div><div class="field"><label>Исполнитель</label><input name="artist" list="artist-options" required maxlength="500"><datalist id="artist-options">${draft.artists.map(a=>`<option value="${esc(a.name)}">`).join('')}</datalist></div>${draft.artists.length?`<fieldset class="field"><legend>Участники фита</legend><div class="checks">${draft.artists.map(artist=>`<label><input type="checkbox" name="featured" value="${esc(artist.id)}"> ${esc(artist.name)}</label>`).join('')}</div></fieldset>`:''}<div class="two"><div class="field"><label>Год</label><input name="date" type="number" min="1000" max="2100"></div><div class="field"><label>Категория</label><select name="category">${Object.entries(cat).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div></div><div class="field"><label>Альбом</label><input name="album" maxlength="500"></div><div class="field"><label>Ссылка на источник или трек Яндекс Музыки</label><input name="url" type="url"></div><div class="field"><label>Альтернативные названия</label><input name="aliases" maxlength="500"></div><div class="field"><label>Источник сведений или комментарий</label><textarea name="evidence" maxlength="1000"></textarea></div><div class="field"><label>Длительность, секунд</label><input name="seconds" type="number" min="1" step="1"></div><div class="actions"><button class="primary">Добавить</button><button type="button" id="cancel-custom">Отмена</button></div></form>`;document.body.append(d);d.showModal();d.onclose=()=>d.remove();d.querySelector('#cancel-custom').onclick=()=>d.close();d.querySelector('form').onsubmit=e=>{e.preventDefault();const formData=new FormData(e.target);let x=Object.fromEntries(formData);delete x.featured;if(!x.title.trim()||!x.artist.trim())return toast('Укажи название и исполнителя.');let a=draft.artists.find(a=>a.name.toLowerCase()===x.artist.trim().toLowerCase());if(!a){a=manualArtist(x.artist.trim());addTournamentArtists([a]);a=draft.artists.find(item=>sameArtist(item,a))}if(draft.tracks.some(t=>t.title.toLowerCase()===x.title.trim().toLowerCase()&&t.artistIds.includes(a.id)&&t.category===x.category)){if(!confirm('Похожая запись уже есть. Добавить отдельную версию?'))return}const featured=formData.getAll('featured');
+function custom(){let d=document.createElement('dialog');d.innerHTML=`<form id="custom-form"><h2>Добавить композицию</h2><div class="field"><label>Название</label><input name="title" required maxlength="500"></div><div class="field"><label>Исполнитель</label><input name="artist" list="artist-options" required maxlength="500"><datalist id="artist-options">${draft.artists.map(a=>`<option value="${esc(a.name)}">`).join('')}</datalist></div>${draft.artists.length?`<fieldset class="field"><legend>Участники фита</legend><div class="checks">${draft.artists.map(artist=>`<label><input type="checkbox" name="featured" value="${esc(artist.id)}"> ${esc(artist.name)}</label>`).join('')}</div></fieldset>`:''}<div class="two"><div class="field"><label>Год</label><input name="date" type="number" min="1000" max="2100"></div><div class="field"><label>Категория</label><select name="category">${Object.entries(cat).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select></div></div><div class="field"><label>Альбом</label><input name="album" maxlength="500"></div><div class="field"><label>Ссылка на источник или трек Яндекс Музыки</label><input name="url" type="url"></div><div class="field"><label>Альтернативные названия</label><input name="aliases" maxlength="500"></div><div class="field"><label>Источник сведений или комментарий</label><textarea name="evidence" maxlength="1000"></textarea></div><div class="field"><label>Длительность, секунд</label><input name="seconds" type="number" min="1" step="1"></div><div class="actions"><button class="primary">Добавить</button><button type="button" id="cancel-custom">Отмена</button></div></form>`;document.body.append(d);d.showModal();d.onclose=()=>d.remove();d.querySelector('#cancel-custom').onclick=()=>d.close();d.querySelector('form').onsubmit=async e=>{e.preventDefault();const formData=new FormData(e.target);let x=Object.fromEntries(formData);delete x.featured;if(!x.title.trim()||!x.artist.trim())return toast('Укажи название и исполнителя.');let a=draft.artists.find(a=>a.name.toLowerCase()===x.artist.trim().toLowerCase());if(!a){a=manualArtist(x.artist.trim());await addTournamentArtists([a]);a=draft.artists.find(item=>sameArtist(item,a))}if(draft.tracks.some(t=>t.title.toLowerCase()===x.title.trim().toLowerCase()&&t.artistIds.includes(a.id)&&t.category===x.category)){if(!confirm('Похожая запись уже есть. Добавить отдельную версию?'))return}const featured=formData.getAll('featured');
 const collaborators=draft.artists.filter(artist=>artist.id!==a.id&&featured.includes(artist.id));
 draft.tracks.push({...x,title:x.title.trim(),artist:collaborators.length?a.name+' feat. '+collaborators.map(artist=>artist.name).join(', '):a.name,id:'manual-'+id(),artistIds:[a.id,...collaborators.map(artist=>artist.id)],sourceArtists:[a.id],source:'Вручную',length:x.seconds?Number(x.seconds)*1000:null,confidence:'Сведения добавлены пользователем',url:safeUrl(x.url)});draft.types=[...new Set([...draft.types,x.category])];d.close();render();toast('Композиция добавлена')}}
 function demo(){searchRequest?.abort();catalogStatus='';draft=defaults();draft.slots=16;draft.name='Демонстрационный турнир';draft.artists=['NEON','ECHO','VANTA','NOVA'].map((name,i)=>({name,id:'demo-'+i,detail:'Вымышленный артист',quota:16}));let names=['Midnight Signal','Afterimage','Static Heart','Glass Horizon','Digital Rain','Night Drive','Pulse Zero','No Gravity','Silver Lines','Deep Blue','Soft Crash','Orbit','Lost Frequency','Blackout','Fever Dream','Last Light'];draft.tracks=names.map((title,i)=>{let a=draft.artists[i%4];return {id:'demo-t'+i,title,artist:a.name,artistIds:[a.id],sourceArtists:[a.id],date:'2025',category:'album',source:'Тестовые данные',album:'Demo release'}});draft.loaded=true;home();toast('Добавлены вымышленные тестовые композиции')}
@@ -428,7 +442,7 @@ try {
         active.catalogMode=catalogMode();
         active.reserves = reserves;
         if (rotation) active.rotation = rotation;
-        saveLocal();
+        await saveLocal();
         if (uiSettings.fullscreen && !document.fullscreenElement) toggleFullscreen();
         openBattle(active);
     } else {
@@ -753,8 +767,8 @@ async function replaceBattleTrack(tournament, match, side) {
             if (viewPage !== 'battle' || active?.id !== tournament.id) return;
             active = updated;
         } else {
-            E.replaceTrack(tournament, side);
-            saveLocal();
+            const next=structuredClone(tournament);
+            E.replaceTrack(next,side);await saveLocal(next);active=next;
         }
         score = 50;
         battle();
@@ -854,7 +868,7 @@ function battle() {
     $('#arena-fullscreen').onclick = toggleFullscreen;
     $('#arena-export').onclick=()=>exportHistory(t);
     $('#exit').onclick = () => page('archive');
-    $('#undo')?.addEventListener('click', () => { E.undo(t); score=50; saveLocal(); battle(); });
+    $('#undo')?.addEventListener('click', async () => { const next=structuredClone(t);E.undo(next);try{await saveLocal(next);active=next;score=50;battle();}catch(e){toast(storageMessage(e));} });
     $('#share')?.addEventListener('click',async () => {
         const url = location.origin+location.pathname+'#community/'+t.id;
         try { await navigator.clipboard.writeText(url); toast('Ссылка скопирована'); }
@@ -906,10 +920,11 @@ function bindArenaMatch(t, match) {
         const button = $('#confirm');
         button.disabled = true;
         if (!t.community) {
-            E.advance(t,score);
+            const next=structuredClone(t);
+            E.advance(next,score);
+            try{await saveLocal(next);active=next;}catch(error){voting=false;button.disabled=false;toast(storageMessage(error));return;}
             score=50;
-            saveLocal();
-            showMatchDecision(match);
+            showMatchDecision(next.rounds.flatMap(r=>r.matches).find(m=>m.id===match.id));
             return;
         }
         try {
@@ -984,7 +999,7 @@ async function repeatTournament(t) {
             active.catalogMode=t.catalogMode||'legacy';
             active.reserves=reserves;
             if(t.rotation) active.rotation=t.rotation;
-            saveLocal();
+            await saveLocal();
             openBattle(active);
         }
     } catch(error) { toast(error.message); }
@@ -1085,11 +1100,11 @@ function archive() {
     app.querySelectorAll('[data-older-resume]').forEach(button => button.onclick = () => openCommunity(older[Number(button.dataset.older)]));
     app.querySelectorAll('[data-archive]').forEach(button => button.onclick = () => openHistory(entries[Number(button.dataset.archive)]));
     app.querySelectorAll('[data-older]').forEach(button => button.onclick = () => restoreHistory('community', older[Number(button.dataset.older)]));
-    app.querySelectorAll('[data-remove-history]').forEach(button => button.onclick = () => {
+    app.querySelectorAll('[data-remove-history]').forEach(button => button.onclick = async () => {
         if (!confirm('Убрать турнир из списка истории в этом браузере?')) return;
         const saved = new Set(get('tb-history-removed', []));
         saved.add(button.dataset.removeHistory);
-        if (put('tb-history-removed', [...saved])) {
+        if (await put('tb-history-removed', [...saved])) {
             archive();
             const next = app.querySelector('[data-archive], [data-older]') ?? document.querySelector('[data-page="archive"]');
             next?.focus();
@@ -1325,11 +1340,12 @@ function editMatch(tournament, roundIndex, matchId) {
     slider.oninput = update;
     dialog.querySelector('#cancel-edit').onclick = () => dialog.close();
     dialog.onclose = () => dialog.remove();
-    form.onsubmit = event => {
+    form.onsubmit = async event => {
         event.preventDefault();
-        E.editResult(tournament, roundIndex, matchId, Number(slider.value));
+        const next=structuredClone(tournament);
+        E.editResult(next,roundIndex,matchId,Number(slider.value));
         score = 50;
-        saveLocal();
+        try{await saveLocal(next);active=next;}catch(e){toast(storageMessage(e));return;}
         dialog.close();
         tournamentHistory();
     };
@@ -1346,6 +1362,7 @@ function restoreRoute() {
     if (route === '#' + viewPage && app.firstElementChild) return;
     const historyRoute = route.match(/^#history\/(local|community)\/([a-zA-Z0-9_-]+)$/);
     if (historyRoute) {
+        if(requireStored(['tb-saved','tb-community-history'],restoreRoute))return;
         if (viewPage !== 'history' || active?.id !== historyRoute[2]) restoreHistory(historyRoute[1], historyRoute[2]);
     } else if (route.startsWith('#community/')) {
         const id = route.slice(11);
@@ -1434,7 +1451,7 @@ function legacyLibrary(subscriptions,tournaments,artists) {
 }
 
 function migrateArtistLibrary() {
-    if (localStorage.getItem(Account.scope(libraryKey))!==null) return;
+    if (DeviceStore.getItem(Account.scope(libraryKey))!==null) return;
     put(libraryKey,legacyLibrary(get(legacyLibraryKey,[]),get('tb-saved',[]),draft.artists));
 }
 
@@ -1453,13 +1470,15 @@ function prepareTournamentArtists(artists,current,mode) {
     }
     return {lineup,entries,count};
 }
-function addTournamentArtists(artists) {
+async function addTournamentArtists(artists) {
     const {lineup,entries,count}=prepareTournamentArtists(artists,draft.artists,catalogMode());
     if(count){
         const next={...draft,artists:lineup};
-        try{writeLocalBatch([[libraryKey,entries],[builderKey,builderSnapshot(next)]]);}
-        catch(error){toast(storageMessage(error));return 0;}
-        draft.artists=lineup;
+        try{
+            const committed=writeLocalBatch([[libraryKey,entries],[builderKey,builderSnapshot(next)]]);
+            draft.artists=lineup;
+            await committed;
+        }catch(error){readBuilder();toast(storageMessage(error));return 0;}
     }
     return count;
 }
@@ -1486,8 +1505,9 @@ function bindArtistHistory() {
     const filter=$('#artist-history-search');
     const sort=$('#artist-history-sort');
     const list=$('#artist-history-list');
-    const usage=libraryUsage();
     const update=()=>{
+        if(quickHistory.sort==='usage' && requireStored(['tb-saved','tb-community-history'],update))return;
+        const usage=quickHistory.sort==='usage'?libraryUsage():(()=>0);
         const query=normalized(quickHistory.query);
         const artists=librarySort(get(libraryKey,[]),quickHistory.sort,usage).filter(a=>normalized(a.name).includes(query));
         list.innerHTML=artists.map((a,i)=>{
@@ -1496,8 +1516,8 @@ function bindArtistHistory() {
                 ${artistAvatar(a)}<span class="grow">${esc(a.name)}<small>${sourceBadges(a)} ${esc(a.detail||a.source||'')}</small></span>
                 ${selected?'<span aria-label="Уже в турнире">✓</span>':''}</button>`;
         }).join('') || '<p class="muted">Сохранённые исполнители не найдены.</p>';
-        list.querySelectorAll('[data-quick-artist]').forEach(button=>button.onclick=()=>{
-            if (!addTournamentArtists([artists[Number(button.dataset.quickArtist)]])) return;
+        list.querySelectorAll('[data-quick-artist]').forEach(button=>button.onclick=async()=>{
+            if (!await addTournamentArtists([artists[Number(button.dataset.quickArtist)]])) return;
             const top=list.scrollTop;
             quickHistory.open=true;
             home();
@@ -1623,17 +1643,17 @@ function artistLibrary() {
     };
     $('#library-deselect').onclick=()=>{chosen.clear();show();$('#library-select').focus();};
     for (const [selector,destination] of [['#library-start-tracks','home'],['#library-start-artists','artists']]) {
-        $(selector).onclick=()=>{
-            addTournamentArtists(get(libraryKey,[]).filter(a=>chosen.has(a.id)));
+        $(selector).onclick=async()=>{
+            await addTournamentArtists(get(libraryKey,[]).filter(a=>chosen.has(a.id)));
             page(destination);
         };
     }
-    list.onclick=event=>{
+    list.onclick=async event=>{
         const button=event.target.closest('button');
         if(!button) return;
         if('libraryDelete' in button.dataset){
             const artist=shown[Number(button.dataset.libraryDelete)];
-            if (!put(libraryKey,get(libraryKey,[]).filter(a=>a.id!==artist.id))) return;
+            if (!await put(libraryKey,get(libraryKey,[]).filter(a=>a.id!==artist.id))) return;
             chosen.delete(artist.id);
             show();
             offerArtistUndo(artist,show);
@@ -1642,7 +1662,7 @@ function artistLibrary() {
         if ('libraryProfiles' in button.dataset)return reviewArtists(shown[+button.dataset.libraryProfiles],get(libraryKey,[]),artistLibrary);
         if ('libraryStats' in button.dataset) return artistLibraryCard(shown[+button.dataset.libraryStats].id);
         if ('libraryAdd' in button.dataset) {
-            addTournamentArtists([shown[Number(button.dataset.libraryAdd)]]);
+            await addTournamentArtists([shown[Number(button.dataset.libraryAdd)]]);
             page(artistCup?'artists':'home');
             return;
         }
@@ -1672,13 +1692,13 @@ function artistLibrary() {
                 if(refs.length){
                     const byId=new Map(get('tb-music-references',[]).map(t=>[t.id,t]));
                     for(const ref of refs)byId.set(ref.id,ref);
-                    if(!put('tb-music-references',[...byId.values()]))return;
+                    if(!await put('tb-music-references',[...byId.values()]))return;
                     showReferenceShelf($('#imported-music'));
                 }
                 const incoming=spotify?(kinds.has('artists')&&data.artists?spotifyArtists(data).map(spotifyLibraryArtist):[]):data.artists;
                 if((!spotify&&data.version!==1)||!Array.isArray(incoming)||!incoming.every(validArtist)) throw Error('Выбери JSON, экспортированный из библиотеки TrackBattle.');
                 const current=get(libraryKey,[]);
-                if(put(libraryKey,incoming.reduce((entries,artist)=>storeArtist(entries,artist),current))){
+                if(await put(libraryKey,incoming.reduce((entries,artist)=>storeArtist(entries,artist),current))){
                     show();
                     toast('Обработано исполнителей: '+incoming.length+(refs.length?' · музыкальных ссылок: '+refs.length:''));
                 }
@@ -1703,8 +1723,8 @@ function offerArtistUndo(artist, onRestore) {
     notice.append(message,button);
     $('.library-undo-stack').append(notice);
     const expires=setTimeout(()=>notice.remove(),6500);
-    button.onclick=()=>{
-        if(!put(libraryKey,storeArtist(get(libraryKey,[]),artist))) return;
+    button.onclick=async()=>{
+        if(!await put(libraryKey,storeArtist(get(libraryKey,[]),artist))) return;
         clearTimeout(expires);notice.remove();onRestore();toast('Исполнитель восстановлен');
     };
 }
@@ -1768,8 +1788,8 @@ function artistLibraryCard(artistId) {
             dialog.close();
             openHistory(results[Number(button.dataset.libraryHistory)].t);
         });
-        dialog.querySelectorAll('[data-builder]').forEach(button => button.onclick = () => {
-            addTournamentArtists([record]);
+        dialog.querySelectorAll('[data-builder]').forEach(button => button.onclick = async () => {
+            await addTournamentArtists([record]);
             dialog.close();
             page(button.dataset.builder);
         });
@@ -1788,10 +1808,10 @@ function artistLibraryCard(artistId) {
             const {artists} = await api('/api/artists?q=' + encodeURIComponent(artist.name), undefined, request.signal);
             status.innerHTML = artists.map((a,i) => `<button data-catalog-match="${i}">${esc([a.name,a.detail].filter(Boolean).join(' · '))}</button>`).join('')
                 || 'Совпадений в MusicBrainz нет.';
-            status.querySelectorAll('[data-catalog-match]').forEach(button => button.onclick = () => {
+            status.querySelectorAll('[data-catalog-match]').forEach(button => button.onclick = async () => {
                 const catalog = artists[Number(button.dataset.catalogMatch)];
-                if(catalog.id!==artist.catalog?.id && !changeArtistMatch(record,catalog,true))return;
-                update({releases:[],checked:null});show();
+                if(catalog.id!==artist.catalog?.id && !await changeArtistMatch(record,catalog,true))return;
+                if(await update({releases:[],checked:null}))show();
             });
         });
         const catalogTracks=dialog.querySelector('#library-tracks');
@@ -1800,7 +1820,7 @@ function artistLibraryCard(artistId) {
         if (refresh) refresh.onclick = () => run(async () => {
             const {releases} = await api('/api/artists/' + artist.catalog.id + '/recent-releases', undefined, request.signal);
             const known = new Set((artist.releases ?? []).map(r=>r.id));
-            if (update({checked:Date.now(), releases:releases.map(r=>({...r,new:!!artist.checked && !known.has(r.id)}))})) show();
+            if (await update({checked:Date.now(), releases:releases.map(r=>({...r,new:!!artist.checked && !known.has(r.id)}))})) show();
         });
     };
     show();
@@ -1868,7 +1888,7 @@ function builderSnapshot(next=draft,modes=sourceDrafts){
     return {draft:next,rotationOrder,artistSlots,sourceDrafts:modes};
 }
 function saveBuilder() {
-    return !Account.leaving() && put(builderKey,builderSnapshot());
+    return deviceReady && !Account.leaving() && put(builderKey,builderSnapshot());
 }
 function updateBuilderSummary() {
     const box=$('#builder-summary');
@@ -1886,6 +1906,7 @@ for (const event of ['change','input']) app.addEventListener(event,()=>{
     builderTimer=setTimeout(()=>{saveBuilder();updateBuilderSummary()},180);
 });
 window.addEventListener('pagehide',saveBuilder);
+document.addEventListener('visibilitychange',()=>{if(document.hidden && inBuilder())saveBuilder();});
 
 function downloadFile(blob, name) {
     const url=URL.createObjectURL(blob);
@@ -1906,7 +1927,7 @@ function validTournament(t) {
         && Array.isArray(t.rounds) && t.rounds.length>0 && t.rounds.every(round=>Array.isArray(round?.matches) && Array.isArray(round.byes)
             && round.matches.every(match=>typeof match?.a==='string' && typeof match?.b==='string' && (match.score===null || Number.isFinite(match.score))));
 }
-function importBackup(data) {
+async function importBackup(data) {
     if(data?.version!==1||!data.records) throw Error('Выбери JSON, экспортированный из настроек TrackBattle.');
     const restored={};
     for (const key of backupArrays) {
@@ -1945,25 +1966,12 @@ function importBackup(data) {
         restored[key]=[...kept.values()];
     }
     // Preserve this browser's draft and preferences when they already exist.
-    if (!localStorage.getItem(Account.scope('tb-ui-settings')) && data.settings) {
+    if (!DeviceStore.getItem(Account.scope('tb-ui-settings')) && data.settings) {
         restored['tb-ui-settings']={...defaultUiSettings,...Object.fromEntries(
             Object.entries(data.settings).filter(([key,value])=>Object.hasOwn(defaultUiSettings,key)&&typeof value===typeof defaultUiSettings[key]))};
     }
     if (!draft.artists.length && !draft.tracks.length && Array.isArray(data.builder?.draft?.tracks) && Array.isArray(data.builder?.draft?.artists)) restored[builderKey]=data.builder;
-    const original=Object.fromEntries(Object.keys(restored).map(key=>[key,localStorage.getItem(Account.scope(key))]));
-    const written=[];
-    try {
-        for (const [key,value] of Object.entries(restored)) {
-            localStorage.setItem(Account.scope(key),JSON.stringify(value));written.push(key);
-        }
-    } catch (error) {
-        for (const key of written.reverse()) {
-            if (original[key]===null) localStorage.removeItem(Account.scope(key));
-            else localStorage.setItem(Account.scope(key),original[key]);
-        }
-        throw Error('Недостаточно места в браузере для восстановления.');
-    }
-    Account.queue();
+    await writeLocalBatch(Object.entries(restored));
     readBuilder();
     uiSettings={...defaultUiSettings,...get('tb-ui-settings',{})};
     if (!matchPlayers[uiSettings.provider]) uiSettings.provider='youtube';
@@ -1984,7 +1992,7 @@ function settingsPage() {
     ${controls.map(([key,label,options])=>`<label class="field">${label}<select data-ui-setting="${key}">${previewOptions(options,uiSettings[key])}</select></label>`).join('')}
     <label class="field"><input type="checkbox" data-ui-setting="fullscreen" ${uiSettings.fullscreen?'checked':''}> Включать полный экран при запуске личного турнира</label>
     <h3>Горячие клавиши</h3><dl class="shortcut-list"><dt>← / →</dt><dd>Изменить оценку на 1%</dd><dt>Shift + ← / →</dt><dd>Изменить на 5%</dd><dt>Enter</dt><dd>Подтвердить счёт</dd><dt>Escape</dt><dd>Закрыть диалог</dd></dl></section>
-    <div><section class="panel"><h2>Личные сохранения</h2><p class="muted">Хранятся в этом браузере. Экспорт переносит историю, черновик, настройки и артистов. Доступ организатора коллективного турнира привязан к исходному браузеру.</p>
+    <div><section class="panel"><h2>Хранилище и данные</h2><p id="storage-metrics" role="status">Подсчёт…</p><button id="clean-cache">Очистить временный кэш</button><p class="muted">Хранятся в этом браузере. Экспорт переносит историю, черновик, настройки и артистов. Доступ организатора коллективного турнира привязан к исходному браузеру.</p>
     <div class="actions"><button id="backup-download">Экспорт JSON</button><label>Импорт JSON<input type="file" id="backup-upload" accept=".json,application/json"></label></div></section>
     <section class="panel"><h2>Пресеты турнира</h2><form id="preset-form" class="search"><input name="name" required maxlength="70" placeholder="Название пресета"><button>Сохранить текущие настройки</button></form>
     ${presets.map((preset,i)=>`<div class="line"><strong>${esc(preset.name)}</strong><button data-preset="${i}">Применить</button><button data-delete-preset="${i}" aria-label="Удалить ${esc(preset.name)}">Удалить</button></div>`).join('')}</section></div></div>`;
@@ -1992,25 +2000,41 @@ function settingsPage() {
         uiSettings[input.dataset.uiSetting]=input.type==='checkbox'?input.checked:input.value;
         put('tb-ui-settings',uiSettings);applyUiSettings();
     });
-    $('#backup-download').onclick=()=>downloadFile(new Blob([JSON.stringify(backup(),null,2)],{type:'application/json'}),'TrackBattle-backup.json');
+    const scope=DeviceStore.prefix(Account.scope(builderKey));
+    async function metrics(){
+        const info=await DeviceStore.diagnostics(scope),box=$('#storage-metrics');
+        if(!box)return;
+        const mb=n=>(n/1048576).toLocaleString('ru-RU',{maximumFractionDigits:2})+' МБ';
+        const blocks=Object.entries(info.sizes).map(([k,n])=>k+' — '+mb(n));
+        box.textContent='Занято сайтом: '+(info.usage===undefined?'неизвестно':mb(info.usage))+
+            ' · Квота: '+(info.quota===undefined?'неизвестна':mb(info.quota))+
+            ' · Турниры: '+info.tournaments+' · Коллекции: '+mb(info.sizes[collectionKey]||0)+
+            ' · Резервные копии конфликтов: '+info.conflicts+' · Изменений в очереди: '+info.pending+' · '+(Account.state()?(Account.syncWarning()||'Аккаунт подключён'):'Гостевой режим')+
+            ' · Последняя запись: '+(info.last?new Date(info.last).toLocaleString('ru-RU'):'—');
+        const details=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Размеры блоков до устранения повторов';details.append(summary,document.createTextNode(blocks.join(' · ')));box.append(details);
+    }
+    metrics().catch(e=>toast(e.message));
+    $('#clean-cache').onclick=async()=>{try{temporaryPages.clear();identityEvidence.clear();await DeviceStore.cleanCache(scope);await metrics();toast('Временный кэш очищен.');}catch(e){toast(e.message);}};
+    $('#backup-download').onclick=async()=>{try{
+        const data=await DeviceStore.scopedBackup(scope);
+        downloadFile(new Blob([JSON.stringify(data)],{type:'application/json'}),'TrackBattle-backup.json');
+    }catch(error){toast(error.message);}};
     $('#backup-upload').onchange=async event=>{
-        const file=event.target.files[0];
-        if (!file) return;
-        try {
-            if (file.size>30*1024*1024) throw Error('Файл слишком большой.');
-            importBackup(JSON.parse(await file.text()));
-            toast('Сохранения добавлены');
-            settingsPage();
-        } catch(error) { toast(error instanceof SyntaxError?'JSON не прочитан.':error.message); }
-        finally { event.target.value=''; }
+        const file=event.target.files[0];if(!file)return;
+        try{
+            const data=JSON.parse(await file.text());
+            if(data.version===2){await DeviceStore.restore(data,scope);Account.queue();readBuilder();}
+            else{await DeviceStore.warm(scope);await importBackup(data);}
+            toast('Резервная копия восстановлена');settingsPage();
+        }catch(error){toast(error.message);}finally{event.target.value='';}
     };
-    $('#preset-form').onsubmit=event=>{
+    $('#preset-form').onsubmit=async event=>{
         event.preventDefault();
         const name=new FormData(event.currentTarget).get('name').trim();
         if (!name) return;
         if (presets.some(p=>p.name===name) && !confirm('Заменить пресет с этим названием?')) return;
         const settings=Object.fromEntries(presetFields.map(key=>[key,draft[key]]));
-        if (put('tb-presets',[...presets.filter(p=>p.name!==name),{name,settings,rotationOrder,artistSlots}])) settingsPage();
+        if (await put('tb-presets',[...presets.filter(p=>p.name!==name),{name,settings,rotationOrder,artistSlots}])) settingsPage();
     };
     app.querySelectorAll('[data-preset]').forEach(button=>button.onclick=()=>{
         const preset=presets[Number(button.dataset.preset)];
@@ -2019,8 +2043,8 @@ function settingsPage() {
         artistSlots=bracketSizes.includes(preset.artistSlots)?preset.artistSlots:0;
         saveBuilder();page(artistCup?'artists':'home');
     });
-    app.querySelectorAll('[data-delete-preset]').forEach(button=>button.onclick=()=>{
-        if (put('tb-presets',presets.filter((_,i)=>i!==Number(button.dataset.deletePreset)))) settingsPage();
+    app.querySelectorAll('[data-delete-preset]').forEach(button=>button.onclick=async()=>{
+        if (await put('tb-presets',presets.filter((_,i)=>i!==Number(button.dataset.deletePreset)))) settingsPage();
     });
 }
 
@@ -2078,7 +2102,7 @@ function accountBadge() {
     button.innerHTML=session
         ? `${photo.startsWith('https:')?`<img class="account-avatar" alt="" referrerpolicy="no-referrer" src="${esc(photo)}">`:''}<span>${esc(profile.nickname||session.nickname||'Аккаунт')}</span>`
         : 'Войти';
-    button.onclick=()=>page('account');
+    button.disabled=false;button.removeAttribute('aria-label');button.onclick=()=>page('account');
 }
 
 function accountTestPage() {
@@ -2151,21 +2175,23 @@ function accountPage() {
         if(confirm('Отвязать этот профиль от TrackBattle?')) perform(button,()=>Account.unlink(button.dataset.unlink));
     });
     $('#account-guest')?.addEventListener('click',()=>page('home'));
-    $('#account-profile')?.addEventListener('submit',event=>{
+    $('#account-profile')?.addEventListener('submit',async event=>{
         event.preventDefault();
         const data=new FormData(event.currentTarget);
         const nickname=data.get('nickname').trim();
         const avatar=data.get('avatar').trim();
         if(!nickname||avatar&&!safeUrl(avatar).startsWith('https:')) return toast('Проверь никнейм и HTTPS-ссылку на аватар.');
-        if(put('profile',{nickname,avatar})) {accountBadge();toast('Профиль сохранён');}
+        if(await put('profile',{nickname,avatar})) {accountBadge();toast('Профиль сохранён');}
     });
     $('#account-settings')?.addEventListener('click',()=>page('settings'));
     $('#account-import')?.addEventListener('click',()=>{
         if(confirm('Перенести данные из гостевого режима этого браузера и права на созданные здесь коллективные турниры в аккаунт?')) Account.importGuest();
     });
-    $('#account-export')?.addEventListener('click',()=>downloadFile(new Blob([JSON.stringify({
-        ...backup(),account:Account.exportData(),
-    },null,2)],{type:'application/json'}),'TrackBattle-account.json'));
+    $('#account-export')?.addEventListener('click',async()=>{
+        try{const copy=await DeviceStore.scopedBackup(DeviceStore.prefix(Account.scope(builderKey)));
+            downloadFile(new Blob([JSON.stringify(copy)],{type:'application/json'}),'TrackBattle-account.json');
+        }catch(e){toast(e.message);}
+    });
     $('#account-logout')?.addEventListener('click',event=>perform(event.currentTarget,Account.logout));
     $('#account-delete')?.addEventListener('click',event=>{
         if (prompt('Удаление аккаунта, его синхронизированных данных и созданных коллективных турниров необратимо. Введи УДАЛИТЬ для подтверждения.')==='УДАЛИТЬ') perform(event.currentTarget,Account.remove);
@@ -2209,10 +2235,11 @@ Account.start({
         else if(message)toast(message);
     },
     updated:accountDataUpdated,
-    activate:()=>{
-        token=get('tb-token',token);
+    activate:async()=>{
+        deviceReady=true;token=get('tb-token','');
+        if(!token){token=Array.from(crypto.getRandomValues(new Uint8Array(32)),x=>x.toString(16).padStart(2,'0')).join('');put('tb-token',token);}
         readBuilder();
-        if(!Account.state()) migrateArtistLibrary();
+        if(!Account.state() && !DeviceStore.getItem(libraryKey)) {await DeviceStore.load('tb-saved');migrateArtistLibrary();}
         uiSettings={...defaultUiSettings,...get('tb-ui-settings',{})};
         refreshArtists();
         reconcileSavedProfiles();
@@ -2220,5 +2247,6 @@ Account.start({
         applyUiSettings();
         accountBadge();
         restoreRoute();
+        if(!offline && navigator.serviceWorker)navigator.serviceWorker.register('/sw.js').catch(e=>console.warn('TrackBattle offline shell',e.message));
     },
 });
